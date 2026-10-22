@@ -1,4 +1,4 @@
-#include <network.h>
+#include "network.h"
 
 int main(){
     Network net;

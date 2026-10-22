@@ -63,8 +63,7 @@ int network_client_close(Network *net, int connfd){
             return 0;
         }
     }
-
-
+    return -1;
 }
 
 int network_poll(Network *net, int timeout){
