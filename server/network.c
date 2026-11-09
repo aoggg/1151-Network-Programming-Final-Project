@@ -3,16 +3,16 @@
 #include <string.h>
 int network_init(Network *net, int port)
 {
-	
+	Signal(SIGPIPE, SIG_IGN);
 	struct sockaddr_in servaddr;
+
+    memset(net, 0, sizeof(*net));
 
     net->listen_fd = -1;
 
-    for(int i = 1; i <= MaxClinet; i++){
-        net -> clients[i].fd = -1;
-        net -> cli_recv[i].recvlen = 0;
+    for (int i = 0; i <= MaxClinet; i++) {
+        net->clients[i].fd = -1;
     }
-
 	net -> listen_fd = Socket(AF_INET, SOCK_STREAM, 0);
     net->clients[0].fd = net->listen_fd;
     net->clients[0].events = POLLRDNORM;	bzero(&servaddr, sizeof(servaddr));
@@ -39,8 +39,9 @@ int network_client_accept(Network *net){
         if(net->clients[i].fd == -1){
             printf("client %d join\n", i);
             net->clients[i].fd = connfd;
+            net->clients[i].events = POLLRDNORM;
+            net->clients[i].revents = 0;
             net->cli_recv[i].recvlen = 0;
-            net -> clients[i].events = POLLRDNORM;
             return 0;
         }
     }
@@ -51,25 +52,44 @@ int network_client_accept(Network *net){
 }
 
 
-int network_client_close(Network *net, int connfd){
-    
-	for(int i = 1; i <= MaxClinet; i++){
-        if(net->clients[i].fd == connfd){
-            const char *msg = "CLINET_CLOSE\n";
-            send(connfd, msg, strlen(msg), MSG_NOSIGNAL);
-            Close(connfd);
+int network_client_close(Network *net, int connfd)
+{
+    if (connfd < 0)
+        return -1;
+
+    for (int i = 1; i <= MaxClinet; i++) {
+        if (net->clients[i].fd == connfd) {
+            if (close(connfd) < 0)
+                err_ret("close client %d error", i);
+
             net->clients[i].fd = -1;
+            net->clients[i].events = 0;
+            net->clients[i].revents = 0;
             net->cli_recv[i].recvlen = 0;
+
+            printf("client %d disconnected\n", i);
             return 0;
         }
     }
+
     return -1;
 }
 
 int network_poll(Network *net, int timeout){
     
-    int nready = Poll(net -> clients, MaxClinet+1, timeout);
-    if(!nready) return 0;
+    int nready = poll(net -> clients, MaxClinet+1, timeout);
+    
+    if (nready < 0) {
+        if (errno == EINTR)
+            return 0;
+
+        err_ret("poll error");
+        return -1;
+    }
+
+    if (nready == 0)
+        return 0;
+        
     if (net -> clients[0].revents & POLLRDNORM) {	/* new client connection */
         if(network_client_accept(net) < 0){
             
@@ -86,20 +106,24 @@ int network_poll(Network *net, int timeout){
         if ((sockfd = net -> clients[i].fd)  < 0)
             continue;
         if (net -> clients[i].revents & (POLLRDNORM | POLLERR)) {
-            if ( (n = read(sockfd, buf, MAXLINE)) < 0) {
-                if (errno == ECONNRESET) {
-                        /*4connection reset by client */
+            do {
+                n = read(sockfd, buf, sizeof(buf));
+            } while (n < 0 && errno == EINTR);
 
-                    Close(sockfd);
-                    net -> clients[i].fd = -1;
-                } else
-                    err_sys("read error");
+            if (n < 0) {
+                if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                    err_ret("read client %d error", i);
+                    network_client_close(net, sockfd);
+                }
             } else if (n == 0) {
-                    /*4connection closed by client */
                 network_client_close(net, sockfd);
-            } else{
-                Writen(sockfd, buf, n);
-                printf("client %d sent: %.*s\n", i, (int)n, buf);
+            } else {
+                if (writen(sockfd, buf, (size_t)n) < 0) {
+                    err_ret("write client %d error", i);
+                    network_client_close(net, sockfd);
+                } else {
+                    printf("client %d sent: %.*s\n", i, (int)n, buf);
+                }
             }
             if (--nready <= 0)
                 break;				/* no more readable descriptors */
