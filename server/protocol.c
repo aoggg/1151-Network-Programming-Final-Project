@@ -1,0 +1,152 @@
+#include "protocol.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static ProtocolParseResult parse_int(const char *text, int *value)
+{
+    char *end;
+    long parsed;
+
+    errno = 0;
+    parsed = strtol(text, &end, 10);
+    if (text == end || *end != '\0')
+        return PROTOCOL_PARSE_INVALID_INTEGER;
+    if (errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX)
+        return PROTOCOL_PARSE_OUT_OF_RANGE;
+    *value = (int)parsed;
+    return PROTOCOL_PARSE_OK;
+}
+
+ProtocolParseResult protocol_parse(char *message, size_t length,
+                                   ProtocolCommand *command)
+{
+    char *saveptr = NULL;
+    char *name;
+    char *argument;
+    char *extra;
+    ProtocolParseResult result;
+
+    if (message == NULL || command == NULL || length == 0)
+        return PROTOCOL_PARSE_EMPTY;
+    if (memchr(message, '\0', length) != NULL)
+        return PROTOCOL_PARSE_INVALID_INTEGER;
+
+    message[length] = '\0';
+    name = strtok_r(message, " \t\r", &saveptr);
+    if (name == NULL)
+        return PROTOCOL_PARSE_EMPTY;
+    argument = strtok_r(NULL, " \t\r", &saveptr);
+    extra = strtok_r(NULL, " \t\r", &saveptr);
+
+    if (strcmp(name, "ROOM_CREATE") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_ROOM_CREATE;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "ROOM_JOIN") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->room_id);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = PROTOCOL_COMMAND_ROOM_JOIN;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "ROOM_LEAVE") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_ROOM_LEAVE;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "READY") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_READY;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "SELECT") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->character_id);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = PROTOCOL_COMMAND_SELECT;
+        return PROTOCOL_PARSE_OK;
+    }
+    return PROTOCOL_PARSE_UNKNOWN_COMMAND;
+}
+
+const char *protocol_parse_result_name(ProtocolParseResult result)
+{
+    switch (result) {
+    case PROTOCOL_PARSE_OK: return "OK";
+    case PROTOCOL_PARSE_EMPTY: return "EMPTY";
+    case PROTOCOL_PARSE_UNKNOWN_COMMAND: return "UNKNOWN_COMMAND";
+    case PROTOCOL_PARSE_ARGUMENT_COUNT: return "ARGUMENT_COUNT";
+    case PROTOCOL_PARSE_INVALID_INTEGER: return "INVALID_INTEGER";
+    case PROTOCOL_PARSE_OUT_OF_RANGE: return "OUT_OF_RANGE";
+    }
+    return "UNKNOWN_PARSE_ERROR";
+}
+
+static int finish_format(int written, size_t capacity)
+{
+    if (written < 0 || (size_t)written >= capacity)
+        return -1;
+    return written;
+}
+
+int protocol_format_ok(char *output, size_t capacity,
+                       const char *request, int include_value, int value)
+{
+    int written;
+    if (output == NULL || capacity == 0 || request == NULL)
+        return -1;
+    if (include_value)
+        written = snprintf(output, capacity, "OK %s %d\n", request, value);
+    else
+        written = snprintf(output, capacity, "OK %s\n", request);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_error(char *output, size_t capacity,
+                          const char *request, const char *error_code)
+{
+    int written;
+    if (output == NULL || capacity == 0 || request == NULL || error_code == NULL)
+        return -1;
+    written = snprintf(output, capacity, "ERROR %s %s\n", request, error_code);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_members(char *output, size_t capacity,
+                                 int room_id, const int *member_ids,
+                                 size_t member_count)
+{
+    size_t used;
+    int written;
+
+    if (output == NULL || capacity == 0 || member_ids == NULL ||
+        member_count > PROTOCOL_MAX_MEMBERS)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_MEMBERS %d %zu", room_id,
+                       member_count);
+    if (written < 0 || (size_t)written >= capacity)
+        return -1;
+    used = (size_t)written;
+    for (size_t i = 0; i < member_count; i++) {
+        written = snprintf(output + used, capacity - used, " %d", member_ids[i]);
+        if (written < 0 || (size_t)written >= capacity - used)
+            return -1;
+        used += (size_t)written;
+    }
+    written = snprintf(output + used, capacity - used, "\n");
+    if (written < 0 || (size_t)written >= capacity - used)
+        return -1;
+    return (int)(used + (size_t)written);
+}

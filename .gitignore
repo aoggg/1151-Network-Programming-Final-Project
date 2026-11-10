@@ -1,1 +1,7 @@
 /unpv13e/
+/"NP 1012.md"
+# Server build artifacts
+/server/*.o
+/server/server
+/server/test_protocol
+/server/test_room

@@ -1,0 +1,52 @@
+/*
+ * protocol.h：通訊協定解析與編碼
+ * 整體實作順序：第 2 階段。
+ * 宣告本模組對外資料型別、函式介面與回傳結果；不放全域變數定義。
+ * 模組內實作順序：
+ * 1. 依 docs/protocol.md 將完整一行轉為指令類型與參數。V
+ * 2. 檢查未知指令、參數數量、型別與值域；區分解析成功與格式錯誤。V
+ * 3. 將房間、玩家與遊戲結果編碼為 Server 訊息。V
+ * 4. 只處理訊息格式；不操作 socket、不決定移動是否合法、不信任 Client 自報的玩家身分。V
+ */
+#ifndef PROTOCOL_H
+#define PROTOCOL_H
+
+#include <stddef.h>
+
+#define PROTOCOL_MAX_MEMBERS 4
+
+typedef enum {
+    PROTOCOL_COMMAND_ROOM_CREATE,
+    PROTOCOL_COMMAND_ROOM_JOIN,
+    PROTOCOL_COMMAND_ROOM_LEAVE,
+    PROTOCOL_COMMAND_READY,
+    PROTOCOL_COMMAND_SELECT
+} ProtocolCommandType;
+
+typedef enum {
+    PROTOCOL_PARSE_OK = 0,
+    PROTOCOL_PARSE_EMPTY,
+    PROTOCOL_PARSE_UNKNOWN_COMMAND,
+    PROTOCOL_PARSE_ARGUMENT_COUNT,
+    PROTOCOL_PARSE_INVALID_INTEGER,
+    PROTOCOL_PARSE_OUT_OF_RANGE
+} ProtocolParseResult;
+
+typedef struct {
+    ProtocolCommandType type;
+    int room_id;
+    int character_id;
+} ProtocolCommand;
+
+ProtocolParseResult protocol_parse(char *message, size_t length,
+                                   ProtocolCommand *command);
+const char *protocol_parse_result_name(ProtocolParseResult result);
+int protocol_format_ok(char *output, size_t capacity,
+                       const char *request, int include_value, int value);
+int protocol_format_error(char *output, size_t capacity,
+                          const char *request, const char *error_code);
+int protocol_format_room_members(char *output, size_t capacity,
+                                 int room_id, const int *member_ids,
+                                 size_t member_count);
+
+#endif

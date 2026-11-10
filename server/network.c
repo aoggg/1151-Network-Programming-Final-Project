@@ -3,7 +3,6 @@
 #include <string.h>
 int network_init(Network *net, int port)
 {
-	Signal(SIGPIPE, SIG_IGN);
 	struct sockaddr_in servaddr;
 
     memset(net, 0, sizeof(*net));
@@ -66,6 +65,7 @@ int network_client_close(Network *net, int connfd)
             net->clients[i].events = 0;
             net->clients[i].revents = 0;
             net->cli_recv[i].recvlen = 0;
+            net->cli_recv[i].recv_buffer[0] = '\0';
 
             printf("client %d disconnected\n", i);
             return 0;
@@ -88,7 +88,7 @@ int network_poll(Network *net, int timeout){
     }
 
     if (nready == 0)
-        return 0;
+        return 1;
         
     if (net -> clients[0].revents & POLLRDNORM) {	/* new client connection */
         if(network_client_accept(net) < 0){
@@ -96,7 +96,7 @@ int network_poll(Network *net, int timeout){
         }
 
         if (--nready <= 0)
-            return 0;				/* no more readable descriptors */
+            return 1;				/* no more readable descriptors */
     }
 
     int sockfd;
@@ -105,9 +105,24 @@ int network_poll(Network *net, int timeout){
     for (int i = 1; i <= MaxClinet; i++) {	/* check all clients for data */
         if ((sockfd = net -> clients[i].fd)  < 0)
             continue;
-        if (net -> clients[i].revents & (POLLRDNORM | POLLERR)) {
+        
+        if(net -> clients[i].revents & (POLLNVAL)){
+                
+            net->clients[i].fd = -1;
+            net->clients[i].events = 0;
+            net->clients[i].revents = 0;
+            net->cli_recv[i].recvlen = 0;
+            net->cli_recv[i].recv_buffer[0] = '\0';
+
+            printf("client %d disconnected\n", i);
+            
+        }
+        else if(net -> clients[i].revents & (POLLERR)){
+            network_client_close(net, sockfd);
+        }
+        else if (net -> clients[i].revents & (POLLRDNORM | POLLHUP)) {
             do {
-                n = read(sockfd, buf, sizeof(buf));
+                n = read(sockfd, buf, sizeof(buf) - 1);
             } while (n < 0 && errno == EINTR);
 
             if (n < 0) {
@@ -118,16 +133,30 @@ int network_poll(Network *net, int timeout){
             } else if (n == 0) {
                 network_client_close(net, sockfd);
             } else {
+                buf[n] = '\0';
                 if (writen(sockfd, buf, (size_t)n) < 0) {
                     err_ret("write client %d error", i);
                     network_client_close(net, sockfd);
                 } else {
-                    printf("client %d sent: %.*s\n", i, (int)n, buf);
+                    printf("client %d sent: %s\n", i, buf);
+                    if(net->cli_recv[i].recvlen + n + 1 > BufferSize){
+                        printf("buffer overflow");
+                    }
+                    else{
+                        strcat(net->cli_recv[i].recv_buffer, buf);
+                        
+                        net->cli_recv[i].recvlen = strlen(net->cli_recv[i].recv_buffer);
+                    }
                 }
             }
-            if (--nready <= 0)
-                break;				/* no more readable descriptors */
+			/* no more readable descriptors */
         }
+        else{
+            nready++;
+        }
+        if (--nready <= 0)
+            break;	
+        
     }
     return 1;
 }
