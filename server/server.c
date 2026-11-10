@@ -11,6 +11,13 @@ typedef struct {
     int room_id;
 } ClientSession;
 
+typedef enum {
+    ROOM_BROADCAST_MEMBERS,
+    ROOM_BROADCAST_READY,
+    ROOM_BROADCAST_SELECTED, 
+    ROOM_BROADCAST_STATE_CHANGE 
+} RoomBroadcastType;
+
 static const char *command_name(ProtocolCommandType type)
 {
     switch (type) {
@@ -42,22 +49,50 @@ static int client_id_from_fd(const ClientSession *sessions, int fd)
     return -1;
 }
 
-static void broadcast_room_members(int room_id, const ClientSession *sessions)
+static void broadcast_room_event(int room_id,
+                                 const ClientSession *sessions,
+                                 RoomBroadcastType type,
+                                 int actor_fd, int value, int extra_value)
 {
     int fds[PROTOCOL_MAX_MEMBERS];
     int member_ids[PROTOCOL_MAX_MEMBERS];
     char message[BufferSize];
     int member_count = room_get_clients(room_id, fds);
-    int length;
+    int actor_id = -1;
+    int length = -1;
 
     if (member_count < 0)
         return;
     for (int i = 0; i < member_count; i++)
         member_ids[i] = client_id_from_fd(sessions, fds[i]);
-    length = protocol_format_room_members(message, sizeof(message), room_id,
-                                          member_ids, (size_t)member_count);
+    if (actor_fd >= 0)
+        actor_id = client_id_from_fd(sessions, actor_fd);
+
+    switch (type) {
+    case ROOM_BROADCAST_MEMBERS:
+        length = protocol_format_room_members(message, sizeof(message), room_id,
+                                              member_ids,
+                                              (size_t)member_count);
+        break;
+    case ROOM_BROADCAST_READY:
+        if (actor_id >= 0)
+            length = protocol_format_player_ready(message, sizeof(message),
+                                                  actor_id, value);
+        break;
+    case ROOM_BROADCAST_SELECTED:
+        if (actor_id >= 0)
+            length = protocol_format_player_selected(message, sizeof(message),
+                                                     actor_id, value,
+                                                     extra_value);
+        break;
+    case ROOM_BROADCAST_STATE_CHANGE:
+        length = protocol_format_player_change_state(message, sizeof(message), value);
+        break;
+    }
+
     if (length < 0) {
-        fprintf(stderr, "failed to format room %d member snapshot\n", room_id);
+        fprintf(stderr, "failed to format room %d broadcast type %d\n",
+                room_id, type);
         return;
     }
     for (int i = 0; i < member_count; i++)
@@ -81,13 +116,37 @@ static void send_ok(int fd, const char *request, int include_value, int value)
         send_message(fd, message, (size_t)length);
 }
 
-static const char *room_join_error(int result)
+static int require_room_membership(ClientSession *session,
+                                   const char *request, int must_be_in_room)
+{
+    if (must_be_in_room && session->room_id < 0) {
+        send_error(session->fd, request, "NOT_IN_ROOM");
+        return 0;
+    }
+    if (!must_be_in_room && session->room_id >= 0) {
+        send_error(session->fd, request, "ALREADY_IN_ROOM");
+        return 0;
+    }
+    return 1;
+}
+
+static const char *room_error(int result, const char *request)
 {
     switch (result) {
-    case -3: return "INVALID_ROOM_ID";
-    case -2: return "ROOM_NOT_JOINABLE";
-    case -1: return "ROOM_NOT_FOUND";
-    case -10: return "ROOM_FULL";
+    case ROOM_ERROR_INVALID_ID: return "INVALID_ROOM_ID";
+    case ROOM_ERROR_INVALID_STATE:
+        if (strcmp(request, "ROOM_JOIN") == 0)
+            return "ROOM_NOT_JOINABLE";
+        return "INVALID_ROOM_STATE";
+    case ROOM_ERROR_NOT_FOUND: return "ROOM_NOT_FOUND";
+    case ROOM_ERROR_FULL: return "ROOM_FULL";
+    case ROOM_ERROR_ALREADY_MEMBER: return "ALREADY_IN_ROOM";
+    case ROOM_ERROR_INVALID_ARGUMENT: return "INVALID_ARGUMENT";
+    case ROOM_ERROR_ALREADY_READY: return "ALREADY_READY";
+    case ROOM_ERROR_ALREADY_LOCKED: return "ALREADY_LOCKED";
+    case ROOM_ERROR_INVALID_CHARACTER: return "INVALID_CHARACTER_ID";
+    case ROOM_ERROR_CHARACTER_TAKEN: return "CHARACTER_UNAVAILABLE";
+    case ROOM_ERROR_NOT_MEMBER: return "NOT_IN_ROOM";
     default: return "ROOM_ERROR";
     }
 }
@@ -101,10 +160,8 @@ static void handle_command(ClientSession *sessions, int client_id,
 
     switch (command->type) {
     case PROTOCOL_COMMAND_ROOM_CREATE:
-        if (session->room_id >= 0) {
-            send_error(session->fd, "ROOM_CREATE", "ALREADY_IN_ROOM");
+        if (!require_room_membership(session, "ROOM_CREATE", 0))
             return;
-        }
         room_id = room_init(session->fd);
         if (room_id < 0) {
             send_error(session->fd, "ROOM_CREATE", "NO_ROOM_SLOT");
@@ -112,27 +169,25 @@ static void handle_command(ClientSession *sessions, int client_id,
         }
         session->room_id = room_id;
         send_ok(session->fd, "ROOM_CREATE", 1, room_id);
-        broadcast_room_members(room_id, sessions);
+        broadcast_room_event(room_id, sessions,
+                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
         return;
     case PROTOCOL_COMMAND_ROOM_JOIN:
-        if (session->room_id >= 0) {
-            send_error(session->fd, "ROOM_JOIN", "ALREADY_IN_ROOM");
+        if (!require_room_membership(session, "ROOM_JOIN", 0))
             return;
-        }
         result = room_join(command->room_id, session->fd);
         if (result < 0) {
-            send_error(session->fd, "ROOM_JOIN", room_join_error(result));
+            send_error(session->fd, "ROOM_JOIN", room_error(result, "ROOM_JOIN"));
             return;
         }
         session->room_id = command->room_id;
         send_ok(session->fd, "ROOM_JOIN", 1, command->room_id);
-        broadcast_room_members(command->room_id, sessions);
+        broadcast_room_event(command->room_id, sessions,
+                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
         return;
     case PROTOCOL_COMMAND_ROOM_LEAVE:
-        if (session->room_id < 0) {
-            send_error(session->fd, "ROOM_LEAVE", "NOT_IN_ROOM");
+        if (!require_room_membership(session, "ROOM_LEAVE", 1))
             return;
-        }
         room_id = session->room_id;
         result = room_leave(room_id, session->fd);
         if (result < 0) {
@@ -141,11 +196,58 @@ static void handle_command(ClientSession *sessions, int client_id,
         }
         session->room_id = -1;
         send_ok(session->fd, "ROOM_LEAVE", 1, room_id);
-        broadcast_room_members(room_id, sessions);
+        broadcast_room_event(room_id, sessions,
+                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
         return;
     case PROTOCOL_COMMAND_READY:
+        if (!require_room_membership(session, "READY", 1))
+            return;
+        result = player_ready(session->room_id, session->fd);
+        if (result < 0) {
+            send_error(session->fd, "READY", room_error(result, "READY"));
+            return;
+        }
+        
+        send_ok(session->fd, "READY", 0, 0);
+        broadcast_room_event(session->room_id, sessions,
+                            ROOM_BROADCAST_READY, session->fd, 1, 0);
+    
+        if(result == ROOM_ALL_READY){
+            int state_result = room_change_state(session->room_id);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            session->room_id, state_result);
+                    return;
+                }
+            broadcast_room_event(session->room_id, sessions,
+                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Charater, 0);
+        }
+
+        return;
     case PROTOCOL_COMMAND_SELECT:
-        send_error(session->fd, command_name(command->type), "NOT_IMPLEMENTED");
+        if (!require_room_membership(session, "SELECT", 1))
+            return;
+        result = select_character(session->room_id, session->fd,
+                                  command->character_id);
+        if (result < 0) {
+            send_error(session->fd, "SELECT", room_error(result, "SELECT"));
+            return;
+        }
+        send_ok(session->fd, "SELECT", 0, 0);
+        broadcast_room_event(session->room_id, sessions,
+                            ROOM_BROADCAST_SELECTED, session->fd, command->character_id, 1);
+        if(result == ROOM_ALL_SELECT){
+            int state_result = room_change_state(session->room_id);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            session->room_id, state_result);
+                    return;
+                }
+            
+            broadcast_room_event(session->room_id, sessions,
+                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Game_start, 0);
+        }
+        
         return;
     }
 }
@@ -163,7 +265,8 @@ static void remove_disconnected_session(ClientSession *sessions, int client_id)
     session->fd = -1;
     session->room_id = -1;
     if (room_id >= 0)
-        broadcast_room_members(room_id, sessions);
+        broadcast_room_event(room_id, sessions,
+                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
 }
 
 static void synchronize_sessions(Network *net, ClientSession *sessions)
@@ -224,6 +327,40 @@ int server_main(Network *net)
                 }
                 printf("client %d command: %s\n", i, command_name(command.type));
                 handle_command(sessions, i, &command);
+            }
+        }
+        for (int i = 0; i < Max_room; i++) {
+            int timeout_result = room_timeout(i);
+            if (timeout_result == ROOM_TIMEOUT_EXPIRED) {
+                int fds[PROTOCOL_MAX_MEMBERS];
+                int member_count = room_get_clients(i, fds);
+                int flag = 0;
+                for(int j = 0; j < member_count; j++){
+                    int result = random_charactor(i, fds[j]);
+                    if (result < 0 && result != ROOM_ERROR_ALREADY_LOCKED) {
+                        fprintf(stderr, "character select failed: %d\n",
+                                result);
+                        flag = 1;
+                        break;
+                    }
+                    else if(result == ROOM_ERROR_ALREADY_LOCKED) continue;
+                    broadcast_room_event(i, sessions,
+                                        ROOM_BROADCAST_SELECTED, fds[j], result, 1);
+                }
+                if(flag)  break;
+                int state_result = room_change_state(i);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            i, state_result);
+                    continue;
+                }
+                broadcast_room_event(i, sessions,
+                                ROOM_BROADCAST_STATE_CHANGE, -1, Game_start, 0);//only timeout on character selection
+            }
+            else if (timeout_result < 0 &&
+                     timeout_result != ROOM_ERROR_NOT_FOUND) {
+                fprintf(stderr, "room %d timeout check failed: %d\n",
+                        i, timeout_result);
             }
         }
     }

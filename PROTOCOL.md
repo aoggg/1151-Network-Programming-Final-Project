@@ -1,111 +1,62 @@
-# 遊戲伺服器通訊協定
+# Client／Server 通訊協定
+
+本文件只描述 Client 串接目前 Server 時需要的訊息格式。
 
 ## 1. 設計原則
 
-目前網路層使用 TCP，所有 Client 與 Server 訊息皆採用**單行文字協定**。
+目前使用 TCP 單行文字協定。
 
 - 指令名稱使用 ASCII 大寫字母。
-- 參數以一個或多個空白分隔。
+- 指令和參數以一個或多個空白分隔。
 - 每則訊息必須以 `\n` 結尾。
-- 一則訊息內不得包含其他換行。
-- 第一版限制每行不超過 999 bytes，包含參數但不包含字串結尾 `\0`。
+- 每行最多 999 bytes，不包含字串結尾 `\0`。
 - 整數使用十進位文字表示。
-- 不假設一次 `send()` 對應一次 `read()`。
-- 接收端必須累積 TCP 資料，再依 `\n` 切出完整訊息。
-- Client 顯示的倒數與動畫只是預測，實際狀態永遠由 Server 決定。
+- Client 不傳送 fd；玩家身分由連線決定。
+- TCP 不保留訊息邊界。一次 `read()` 可能只取得部分訊息，也可能同時取得多行。
+- Client 必須累積收到的資料，再依 `\n` 逐行處理。
+- 房間與遊戲狀態以 Server 的回覆及廣播為準。
 
-不直接傳送 C struct。C struct 可能包含 padding，且不同平台可能有不同的 endian、型別大小與記憶體配置。Server 內部可以使用 struct 保存解析結果或房間快照，再由 protocol 模組編碼成文字。
+例如一次 `read()` 可能取得：
 
-## 2. 模組責任
+```text
+OK ROOM_JOIN 0\n
+ROOM_MEMBERS 0 2 1 2\n
+```
 
-### Network
+Client 必須把它拆成兩則訊息。
 
-- 接收與累積 TCP 資料。
-- 依換行切分完整訊息。
-- 將指定長度的訊息傳送給單一 Client。
-- 回報連線中斷與傳送錯誤。
+## 2. Client 傳送的指令
 
-### Protocol
-
-- 解析 Client 傳來的完整指令。
-- 檢查指令名稱、參數數量、參數型別與值域。
-- 將 Server 的成功、錯誤及房間快照編碼成單行訊息。
-- 不直接修改 Room，也不自行判定遊戲規則。
-
-若採用「解析後直接分派」的架構，Protocol 可以呼叫 Server 的處理入口，但不應直接操作 Room 或 socket。
-
-### Server
-
-- 根據連線判斷發送者身分。
-- 維護 Client 與 Room 的對應關係。
-- 呼叫 Room 函式執行建立、加入與離開。
-- 查詢房間成員，並負責房間廣播。
-- 將 Room 狀態整理成快照，再交給 Protocol 編碼。
-- 在 Client 斷線時將其移出房間。
-
-### Room
-
-- 管理房間成員、房主、成員數量及房間階段。
-- 管理選角或遊戲階段的截止時間。
-- 提供只讀查詢介面，讓 Server 取得成員或房間快照。
-- 不直接傳送網路訊息。
-
-## 3. Room 函式與協定的對應
-
-| Room 函式 | Client 指令 | 說明 |
-|---|---|---|
-| `room_init()` | `ROOM_CREATE` | Client 建立新房間。 |
-| `room_join()` | `ROOM_JOIN <room_id>` | Client 加入指定房間。 |
-| `room_leave()` | `ROOM_LEAVE` | Client 主動離開；斷線時也由 Server 呼叫。 |
-| `room_change_state()` | 不直接開放 | Server 根據 ready、倒數或遊戲結果呼叫。 |
-| `room_close()` | 原則上不直接開放 | 最後一人離開或 Server 決定關閉時呼叫。 |
-| `room_get_clients()` | 不對 Client 開放 | Server 廣播前查詢收件人。 |
-
-Client 不可直接要求任意切換 Room 狀態。Client 只能傳送自己的操作意圖，例如 `READY` 或 `LOCK`，由 Server 檢查條件後呼叫 `room_change_state()`。
-
-## 4. Client 傳給 Server 的指令
-
-### 4.1 建立房間
+### 2.1 建立房間
 
 ```text
 ROOM_CREATE\n
 ```
 
-不接受參數。
+用途：建立房間，發送者成為第一位成員。
 
-成功回覆：
+成功：
 
 ```text
 OK ROOM_CREATE <room_id>\n
 ```
 
-範例：
+可能的錯誤：
 
 ```text
-OK ROOM_CREATE 0\n
-```
-
-沒有房間空位：
-
-```text
+ERROR ROOM_CREATE ALREADY_IN_ROOM\n
 ERROR ROOM_CREATE NO_ROOM_SLOT\n
 ```
 
-### 4.2 加入房間
+### 2.2 加入房間
 
 ```text
 ROOM_JOIN <room_id>\n
 ```
 
-範例：
+用途：加入指定房間。
 
-```text
-ROOM_JOIN 0\n
-```
-
-Client 不得在指令中提供 fd 或玩家 ID。Server 必須根據收到訊息的連線判斷發送者。
-
-成功回覆：
+成功：
 
 ```text
 OK ROOM_JOIN <room_id>\n
@@ -114,233 +65,250 @@ OK ROOM_JOIN <room_id>\n
 可能的錯誤：
 
 ```text
+ERROR ROOM_JOIN ALREADY_IN_ROOM\n
 ERROR ROOM_JOIN INVALID_ROOM_ID\n
 ERROR ROOM_JOIN ROOM_NOT_FOUND\n
 ERROR ROOM_JOIN ROOM_NOT_JOINABLE\n
 ERROR ROOM_JOIN ROOM_FULL\n
-ERROR ROOM_JOIN ALREADY_IN_ROOM\n
+ERROR ROOM_JOIN INVALID_ARGUMENT\n
+ERROR ROOM_JOIN ROOM_ERROR\n
 ```
 
-`ALREADY_IN_ROOM` 由 Server 維護的 Client → Room 對應判斷。
-
-### 4.3 離開房間
+### 2.3 離開房間
 
 ```text
 ROOM_LEAVE\n
 ```
 
-Client 不需附帶 room ID。Server 應從 Client → Room 對應找出該 Client 所在房間。
+用途：離開目前房間，不附帶 room ID。
 
-成功回覆：
+成功：
 
 ```text
 OK ROOM_LEAVE <room_id>\n
 ```
 
-尚未加入任何房間：
+可能的錯誤：
 
 ```text
 ERROR ROOM_LEAVE NOT_IN_ROOM\n
+ERROR ROOM_LEAVE ROOM_ERROR\n
 ```
 
-### 4.4 準備與取消準備
-
-第一版建議使用兩個明確指令：
+### 2.4 準備
 
 ```text
 READY\n
-UNREADY\n
 ```
 
-Room 尚未保存 ready 狀態，因此這兩個指令先保留為下一階段功能。
+用途：把自己的狀態設為 ready。此指令不接受參數。
+
+成功：
+
+```text
+OK READY\n
+```
+
+成功後，房內所有 Client 都會收到 `PLAYER_READY`。當所有玩家都 ready，Server 會進入選角階段並廣播 `STATE_CHANGE_TO 1`。
 
 可能的錯誤：
 
 ```text
 ERROR READY NOT_IN_ROOM\n
+ERROR READY ALREADY_READY\n
 ERROR READY INVALID_ROOM_STATE\n
+ERROR READY ROOM_ERROR\n
 ```
 
-## 5. Server 傳給 Client 的訊息
-
-### 5.1 一般成功回覆
+### 2.5 選擇並鎖定角色
 
 ```text
-OK <request_name> [result...]\n
+SELECT <character_id>\n
 ```
 
-範例：
+用途：選擇角色並立即鎖定。目前合法 `character_id` 為 0 到 3，角色不能重複。
+
+成功：
 
 ```text
-OK ROOM_CREATE 0\n
-OK ROOM_JOIN 0\n
-OK ROOM_LEAVE 0\n
+OK SELECT\n
 ```
 
-### 5.2 一般錯誤回覆
+成功後，房內所有 Client 都會收到 `PLAYER_SELECTED`。所有玩家都完成選角時，Server 會進入遊戲階段並廣播 `STATE_CHANGE_TO 2`。
+
+可能的錯誤：
+
+```text
+ERROR SELECT NOT_IN_ROOM\n
+ERROR SELECT INVALID_ROOM_STATE\n
+ERROR SELECT INVALID_CHARACTER_ID\n
+ERROR SELECT CHARACTER_UNAVAILABLE\n
+ERROR SELECT ALREADY_LOCKED\n
+ERROR SELECT ROOM_ERROR\n
+```
+
+## 3. Server 傳送的訊息
+
+### 3.1 操作成功
+
+```text
+OK <request_name> [value]\n
+```
+
+目前實際使用：
+
+```text
+OK ROOM_CREATE <room_id>\n
+OK ROOM_JOIN <room_id>\n
+OK ROOM_LEAVE <room_id>\n
+OK READY\n
+OK SELECT\n
+```
+
+Client 收到 `OK` 後，才把該請求視為成功。
+
+### 3.2 操作失敗
 
 ```text
 ERROR <request_name> <error_code>\n
 ```
 
-錯誤代碼使用穩定的文字名稱，不直接將 Room 函式內部的負數回傳值傳給 Client。Server 負責將內部結果轉換成協定錯誤碼。
+`request_name` 是原指令名稱。若輸入無法解析為合法指令，名稱為 `COMMAND`。
 
-### 5.3 房間完整狀態
+Client 收到 `ERROR` 後，不應套用該操作預期造成的狀態改變。
 
-第一版使用完整房間快照更新 Client：
-
-```text
-ROOM_STATE <room_id> <state> <owner_id> <member_count> <member_id...> <countdown_id> <remaining_ms>\n
-```
-
-等待玩家時的範例：
+### 3.3 房間成員快照
 
 ```text
-ROOM_STATE 0 WAITING 101 3 101 102 103 0 0\n
+ROOM_MEMBERS <room_id> <member_count> <member_id...>\n
 ```
 
-欄位意義：
+用途：建立房間、加入、離開或斷線後，通知房內成員最新名單。
 
-- `room_id`：房間 ID。
-- `state`：房間階段。
-- `owner_id`：房主的公開玩家 ID。
-- `member_count`：成員數量。
-- `member_id...`：依 `member_count` 出現相同數量的玩家 ID。
-- `countdown_id`：倒數版本；沒有倒數時為 0。
-- `remaining_ms`：Server 產生快照時的剩餘毫秒數。
+- `room_id`：房間編號。
+- `member_count`：後續 member ID 的數量。
+- `member_id...`：房內玩家編號。
 
-選角倒數中的範例：
+範例：
 
 ```text
-ROOM_STATE 0 SELECTING 101 3 101 102 103 4 9850\n
+ROOM_MEMBERS 0 3 1 2 4\n
 ```
 
-表示這是倒數 ID 4，產生訊息時剩餘 9850 ms。
+目前 `member_id` 是 Server 的 Client slot，範圍為 1 到 4；它不是 fd，也不保證重新連線後保持相同。
 
-固定的房間狀態文字：
+### 3.4 玩家 ready 廣播
 
 ```text
-WAITING
-SELECTING
-PLAYING
-FINISHED
+PLAYER_READY <member_id> <ready>\n
 ```
 
-Client 收到完整快照後，應以新快照覆蓋本地 Lobby／房間畫面狀態。
+用途：通知同房 Client，指定玩家的 ready 狀態已改變。
 
-## 6. fd 與玩家 ID
+- `member_id`：狀態改變的玩家。
+- `ready`：`1` 表示已 ready，`0` 表示未 ready。
 
-Room 目前保存 `client_fd` 與 `room_owner_fd`，可供 Server 在程序內部找到傳送目標，但 fd 不得傳送給 Client。
-
-- fd：Server 程序內部的連線識別，關閉後可能被重複使用。
-- player ID：Client 可見的穩定玩家識別。
-
-在正式 player ID 完成前，可暫時使用 Network 的 Client slot 作為測試 ID。Server 產生房間快照時，需將 Room 中的 fd 轉換成 player ID，再交給 Protocol 編碼。
-
-## 7. Server 內部房間快照
-
-建議 Server 內部使用一份 RoomSnapshot 類型，概念欄位如下：
+目前 READY 成功時的範例：
 
 ```text
-room_id
-state
-owner_player_id
-member_count
-member_player_ids[4]
-countdown_id
-remaining_ms
+PLAYER_READY 2 1\n
 ```
 
-RoomSnapshot 只用於 Server 內部，不直接透過 TCP 傳送。
+這類房內事件不包含 room ID，因為一個 Client 同時只會位於一間房。
 
-處理流程：
+### 3.5 玩家選角廣播
 
 ```text
-Room 資料
-→ Server 取得房間快照
-→ Protocol 將快照格式化成單行文字
-→ Server 查詢同房 fd
-→ Network 逐一傳送
+PLAYER_SELECTED <member_id> <character_id> <locked>\n
 ```
 
-目前 `room_get_clients()` 只提供成員 fd。後續還需要只讀查詢介面，取得房間狀態、房主、timeout 是否啟用及截止時間，或一次取得完整的 RoomSnapshot。
+用途：通知同房 Client，指定玩家的角色與鎖定狀態。
 
-## 8. 房間廣播流程
+- `member_id`：選角玩家。
+- `character_id`：角色編號。
+- `locked`：`1` 表示已鎖定，`0` 表示尚未鎖定。
 
-以 Client 102 加入 Room 0 為例：
+目前 `SELECT` 成功後會立即鎖定：
 
 ```text
-Client → Server: ROOM_JOIN 0\n
+PLAYER_SELECTED 2 3 1\n
 ```
 
-Server 處理順序：
+選角倒數到期時，Server 會替尚未鎖定的玩家分配未被使用的角色，並為每位被自動分配的玩家廣播同一種訊息。
 
-1. Network 切出完整一行。
-2. Protocol 驗證 `ROOM_JOIN` 與 room ID 格式。
-3. Server 檢查 Client 尚未加入其他房間。
-4. Server 呼叫 `room_join(0, connfd)`。
-5. 加入成功後更新 Client → Room 對應。
-6. 回覆加入者：
+### 3.6 房間階段改變
 
 ```text
-OK ROOM_JOIN 0\n
+STATE_CHANGE_TO <state>\n
 ```
 
-7. Server 呼叫 `room_get_clients()` 取得同房 fd。
-8. Server 建立最新 RoomSnapshot。
-9. Protocol 將快照編碼成：
+用途：通知房內所有 Client 切換畫面或流程。
+
+目前狀態值：
+
+| `state` | 意義 |
+|---:|---|
+| `0` | `Wait_for_join`，等待玩家／Lobby。 |
+| `1` | `Select_Charater`，選角階段。 |
+| `2` | `Game_start`，遊戲進行階段。 |
+| `3` | `Game_end`，遊戲結束階段。 |
+
+目前可能的流程：
 
 ```text
-ROOM_STATE 0 WAITING 101 2 101 102 0 0\n
+所有玩家 READY
+→ STATE_CHANGE_TO 1
+→ 所有人完成 SELECT，或選角倒數到期
+→ STATE_CHANGE_TO 2
 ```
 
-10. Server 將同一份 `ROOM_STATE` 傳送給房內所有成員。
+Client 不應只因本地倒數到 0 就自行進入遊戲，必須等待 `STATE_CHANGE_TO 2`。
 
-玩家離開、ready 狀態改變、選角、鎖定與房主轉移後，都可以沿用相同的完整快照廣播流程。
+## 4. 格式錯誤
 
-## 9. 倒數同步
-
-Server 使用 `CLOCK_MONOTONIC` 保存權威截止時間，不直接把 `timespec` 傳給 Client，因為不同裝置的單調時鐘起點不同。
-
-Server 傳送：
-
-- `countdown_id`
-- 產生訊息當下的 `remaining_ms`
-
-Client 收到後，以自己的單調時鐘建立本地截止時間：
+無法解析指令時：
 
 ```text
-Client 本地截止時間 = Client 收到訊息的時間 + remaining_ms
+ERROR COMMAND <parse_error>\n
 ```
 
-Client 每次繪製時重新計算剩餘時間，不使用每秒固定減一。倒數顯示到 0 後，Client 必須等待 Server 的正式狀態訊息，不能自行開始遊戲。
+| 錯誤碼 | 意義 |
+|---|---|
+| `EMPTY` | 空行或沒有指令名稱。 |
+| `UNKNOWN_COMMAND` | 未知指令。 |
+| `ARGUMENT_COUNT` | 缺少參數或有多餘參數。 |
+| `INVALID_INTEGER` | 整數參數格式錯誤。 |
+| `OUT_OF_RANGE` | 整數超出 `int` 範圍。 |
 
-新的 `countdown_id` 會取代舊倒數，避免較晚抵達的舊訊息覆蓋新狀態。
+## 5. 操作錯誤碼
 
-## 10. Protocol 實作要求
+| 錯誤碼 | 意義 |
+|---|---|
+| `ALREADY_IN_ROOM` | 已在房間，不能再次建房或加入。 |
+| `NOT_IN_ROOM` | 操作要求玩家已在房間。 |
+| `NO_ROOM_SLOT` | 沒有可建立的房間位置。 |
+| `INVALID_ROOM_ID` | 房間編號超出範圍。 |
+| `ROOM_NOT_FOUND` | 房間不存在。 |
+| `ROOM_NOT_JOINABLE` | 房間階段不允許加入。 |
+| `ROOM_FULL` | 房間已滿。 |
+| `INVALID_ARGUMENT` | 操作參數無效。 |
+| `INVALID_ROOM_STATE` | 目前房間階段不允許此操作。 |
+| `ALREADY_READY` | 玩家已經 ready。 |
+| `INVALID_CHARACTER_ID` | 角色編號無效。 |
+| `CHARACTER_UNAVAILABLE` | 角色已被其他玩家選擇。 |
+| `ALREADY_LOCKED` | 玩家已鎖定角色。 |
+| `ROOM_ERROR` | 其他房間操作錯誤。 |
 
-### 解析 Client 指令
+## 6. Client 處理順序
 
-- 輸入完整一行及實際長度，不包含 `\n`。
-- 解析指令名稱及參數。
-- 檢查空指令、未知指令、缺少參數及多餘參數。
-- room ID 使用 `strtol()` 解析，檢查轉換錯誤、尾端文字及溢位。
-- 不使用 `atoi()` 判斷格式是否合法。
-- 發送者身分由 Server 根據連線決定。
+目前沒有 request ID。Client 應等待一項狀態變更請求的 `OK` 或 `ERROR`，再執行依賴該結果的下一項操作。
 
-### 編碼 Server 訊息
+Server 主動廣播可能緊接在 `OK` 後面，也可能和 `OK` 出現在同一次 `read()`。例如：
 
-- 使用呼叫者提供的輸出 buffer 與容量。
-- 使用 `snprintf()` 建立訊息。
-- 檢查 `snprintf()` 回傳值，確保訊息沒有被截斷。
-- 成功輸出的訊息必須包含最後的 `\n`。
-- 回傳實際訊息長度，供 Network 傳送。
+```text
+OK READY\n
+PLAYER_READY 2 1\n
+STATE_CHANGE_TO 1\n
+```
 
-## 11. Network 傳輸要求
-
-- Network 應提供「傳送給單一 Client」的介面。
-- Server 的房間廣播函式先呼叫 `room_get_clients()`，再逐一呼叫單人傳送。
-- 單一 Client 傳送失敗時，不能停止其他成員的廣播。
-- 傳送失敗後，Server 應清理該連線、將玩家移出房間，再廣播新的房間狀態。
-- 在目前阻塞 socket 架構下，可使用 `writen()` 嘗試傳完指定長度；正式版本仍需處理慢速 Client 可能阻塞主迴圈的問題。
-
+Client 必須逐行辨認訊息類型。

@@ -5,17 +5,45 @@
  * 模組內實作順序：
  * 1. 管理最多四位成員、加入、離開與 ready。 V
  * 2. 管理 Lobby、Character Select、Playing、Game Over 階段及合法轉換。 V
- * 3. 處理選角、鎖定、選角倒數、到時自動選角與全員鎖定開始。 
+ * 3. 處理選角、鎖定、選角倒數、到時自動選角與全員鎖定開始。
  * 4. 開始時初始化本局；結算後支援回大廳或清除選角與本局狀態再來一局。
- * 5. 定義各階段離線行為、最低開始人數與角色是否允許重複。 
+ * 5. 定義各階段離線行為、最低開始人數與角色是否允許重複。
  */
 
 #ifndef ROOM_H
 #define ROOM_H
 
 #include "unp.h"
+#include <stdlib.h>
 
 #define Max_room 1
+#define ROOM_MAX_PLAYERS 4
+#define ROOM_CHARACTER_COUNT 4
+
+typedef enum {
+    ROOM_SUCCESS = 1,
+    ROOM_ALL_READY = 2,
+    ROOM_ALL_SELECT = 3,
+    ROOM_ERROR_NOT_FOUND = -1,
+    ROOM_ERROR_INVALID_STATE = -2,
+    ROOM_ERROR_INVALID_ID = -3,
+    ROOM_ERROR_ALREADY_LOCKED = -4,
+    ROOM_ERROR_INVALID_CHARACTER = -5,
+    ROOM_ERROR_CHARACTER_TAKEN = -6,
+    ROOM_ERROR_CLOCK = -7,
+    ROOM_ERROR_NOT_MEMBER = -8,
+    ROOM_ERROR_FULL = -9,
+    ROOM_ERROR_ALREADY_MEMBER = -10,
+    ROOM_ERROR_NO_SLOT = -11,
+    ROOM_ERROR_INVALID_ARGUMENT = -12,
+    ROOM_ERROR_ALLOCATION = -13,
+    ROOM_ERROR_ALREADY_READY = -14
+} RoomResult;
+
+typedef enum {
+    ROOM_TIMEOUT_PENDING = 0,
+    ROOM_TIMEOUT_EXPIRED = 1
+} RoomTimeoutResult;
 
 typedef enum{
     Select_Charater = 1,
@@ -25,12 +53,15 @@ typedef enum{
 }State;
 
 typedef struct{
+    int character_id, ready, locked, client_fd;
+}Player;
+
+typedef struct{
     struct timespec timeout;
-    int client_fd[4], room_owner_fd, timeout_used, room_id, client_cnt;
-    int character[4];
+    int room_owner_fd, timeout_used, room_id, client_cnt;
+    Player player[ROOM_MAX_PLAYERS];
     State state;
 }Room;
-
 
 int room_init(int connfd);
 
@@ -44,4 +75,11 @@ void room_close(int roomid);
 
 int room_get_clients(int roomid, int *output_fds);
 
+int room_timeout(int roomid);
+
+int player_ready(int roomid, int connfd);
+
+int select_character(int roomid, int connfd, int ch_id);
+
+int random_charactor(int roomid, int connfd);
 #endif

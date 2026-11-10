@@ -134,20 +134,17 @@ int network_poll(Network *net, int timeout){
                 network_client_close(net, sockfd);
             } else {
                 buf[n] = '\0';
-                if (writen(sockfd, buf, (size_t)n) < 0) {
-                    err_ret("write client %d error", i);
-                    network_client_close(net, sockfd);
-                } else {
-                    printf("client %d sent: %s\n", i, buf);
-                    if(net->cli_recv[i].recvlen + n + 1 > BufferSize){
-                        printf("buffer overflow");
-                    }
-                    else{
-                        strcat(net->cli_recv[i].recv_buffer, buf);
-                        
-                        net->cli_recv[i].recvlen = strlen(net->cli_recv[i].recv_buffer);
-                    }
+                
+                printf("client %d sent: %s\n", i, buf);
+                if(net->cli_recv[i].recvlen + n + 1 > BufferSize){
+                    printf("buffer overflow");
                 }
+                else{
+                    strcat(net->cli_recv[i].recv_buffer, buf);
+                    
+                    net->cli_recv[i].recvlen = strlen(net->cli_recv[i].recv_buffer);
+                }
+                
             }
 			/* no more readable descriptors */
         }

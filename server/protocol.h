@@ -12,7 +12,7 @@
 #define PROTOCOL_H
 
 #include <stddef.h>
-
+#include"room.h"
 #define PROTOCOL_MAX_MEMBERS 4
 
 typedef enum {
@@ -20,7 +20,11 @@ typedef enum {
     PROTOCOL_COMMAND_ROOM_JOIN,
     PROTOCOL_COMMAND_ROOM_LEAVE,
     PROTOCOL_COMMAND_READY,
-    PROTOCOL_COMMAND_SELECT
+    PROTOCOL_COMMAND_SELECT, 
+    PROTOCOL_COMMAND_DEAD,
+    PROTOCOL_COMMAND_MOVE,
+    PROTOCOL_COMMAND_PUT_BOMB, 
+    PROTOCOL_COMMAND_SKILL
 } ProtocolCommandType;
 
 typedef enum {
@@ -48,5 +52,11 @@ int protocol_format_error(char *output, size_t capacity,
 int protocol_format_room_members(char *output, size_t capacity,
                                  int room_id, const int *member_ids,
                                  size_t member_count);
-
+int protocol_format_player_ready(char *output, size_t capacity,
+                                 int member_id, int ready);
+int protocol_format_player_selected(char *output, size_t capacity,
+                                    int member_id,
+                                    int character_id, int locked);
+int protocol_format_player_change_state(char *output, size_t capacity,
+                                        int state);
 #endif

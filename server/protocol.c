@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+
 static ProtocolParseResult parse_int(const char *text, int *value)
 {
     char *end;
@@ -149,4 +150,41 @@ int protocol_format_room_members(char *output, size_t capacity,
     if (written < 0 || (size_t)written >= capacity - used)
         return -1;
     return (int)(used + (size_t)written);
+}
+
+int protocol_format_player_ready(char *output, size_t capacity,
+                                 int member_id, int ready)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || (ready != 0 && ready != 1))
+        return -1;
+    written = snprintf(output, capacity, "PLAYER_READY %d %d\n",
+                       member_id, ready);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_player_selected(char *output, size_t capacity,
+                                    int member_id,
+                                    int character_id, int locked)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || (locked != 0 && locked != 1))
+        return -1;
+    written = snprintf(output, capacity, "PLAYER_SELECTED %d %d %d\n",
+                       member_id, character_id, locked);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_player_change_state(char *output, size_t capacity,
+                                        int state)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || state < Wait_for_join || state > Game_end)
+        return -1;
+    written = snprintf(output, capacity, "STATE_CHANGE_TO %d\n",
+                       state);
+    return finish_format(written, capacity);
 }
