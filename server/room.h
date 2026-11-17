@@ -53,7 +53,7 @@ typedef enum{
 }State;
 
 typedef struct{
-    int character_id, ready, locked, client_fd;
+    int character_id, ready, locked, client_fd, member_id;
 }Player;
 
 typedef struct{
@@ -74,6 +74,8 @@ int room_change_state(int roomid);
 void room_close(int roomid);
 
 int room_get_clients(int roomid, int *output_fds);
+
+int room_get_member_id(int roomid, int connfd);
 
 int room_timeout(int roomid);
 
