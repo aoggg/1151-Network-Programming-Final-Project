@@ -1,15 +1,22 @@
 #include "unp.h"
+#include "network.h"
+#include "protocol.h"
 
-#define GAME_SERV_PORT 8888
+int connect_to_server(const char *ip) {
+    struct sockaddr_in servaddr;
 
-static int state = 0;
-static int roomid = -1;
+    int sockfd = Socket(AF_INET, SOCK_STREAM, 0);
+    bzero(&servaddr, sizeof(servaddr));
+    servaddr.sin_family = AF_INET;
+    servaddr.sin_port = htons(GAME_SERV_PORT);
+    Inet_pton(AF_INET, ip, &servaddr.sin_addr);
 
-void handle_server_message(const char *line) {
-        
+    Connect(sockfd, (SA *) &servaddr, sizeof(servaddr));
+
+    return sockfd;
 }
 
-void xchg_msg(FILE *fp, int sockfd) {
+void xchg_msg(FILE *fp, int sockfd, ClientState *client) {
     int maxfdp1;
     fd_set rset;
     char sendline[MAXLINE], recvline[MAXLINE];
@@ -30,32 +37,11 @@ void xchg_msg(FILE *fp, int sockfd) {
 
             Write(fileno(stdout), recvline, n);
         }
-
+        
         if (FD_ISSET(fileno(fp), &rset)) {
             if (Fgets(sendline, MAXLINE, fp) == NULL)
                 return;
             Writen(sockfd, sendline, strlen(sendline));
         }
     }
-}
-
-int main(int argc, char **argv) {
-    int sockfd;
-    struct sockaddr_in servaddr;
-
-    if (argc != 2)
-        err_quit("usage: tcpcli <IPaddress>");
-    
-    sockfd = Socket(AF_INET, SOCK_STREAM, 0);
-
-    bzero(&servaddr, sizeof(servaddr));
-    servaddr.sin_family = AF_INET;
-    servaddr.sin_port = htons(GAME_SERV_PORT);
-    Inet_pton(AF_INET, argv[1], &servaddr.sin_addr);
-
-    Connect(sockfd, (SA *) &servaddr, sizeof(servaddr));
-
-    xchg_msg(stdin, sockfd);
-
-    exit(0);
 }
