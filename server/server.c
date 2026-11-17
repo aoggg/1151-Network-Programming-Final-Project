@@ -41,16 +41,7 @@ static int send_message(int fd, const char *message, size_t length)
     return 0;
 }
 
-static int client_id_from_fd(const ClientSession *sessions, int fd)
-{
-    for (int i = 1; i <= MaxClinet; i++)
-        if (sessions[i].fd == fd)
-            return i;
-    return -1;
-}
-
 static void broadcast_room_event(int room_id,
-                                 const ClientSession *sessions,
                                  RoomBroadcastType type,
                                  int actor_fd, int value, int extra_value)
 {
@@ -64,9 +55,9 @@ static void broadcast_room_event(int room_id,
     if (member_count < 0)
         return;
     for (int i = 0; i < member_count; i++)
-        member_ids[i] = client_id_from_fd(sessions, fds[i]);
+        member_ids[i] = room_get_member_id(room_id, fds[i]);
     if (actor_fd >= 0)
-        actor_id = client_id_from_fd(sessions, actor_fd);
+        actor_id = room_get_member_id(room_id, actor_fd);
 
     switch (type) {
     case ROOM_BROADCAST_MEMBERS:
@@ -116,6 +107,15 @@ static void send_ok(int fd, const char *request, int include_value, int value)
         send_message(fd, message, (size_t)length);
 }
 
+static void send_room_entered(int fd, int room_id, int member_id, const char *command)
+{
+    char message[BufferSize];
+    int length = protocol_format_room_entered(message, sizeof(message),
+                                              room_id, member_id, command);
+    if (length >= 0)
+        send_message(fd, message, (size_t)length);
+}
+
 static int require_room_membership(ClientSession *session,
                                    const char *request, int must_be_in_room)
 {
@@ -157,6 +157,7 @@ static void handle_command(ClientSession *sessions, int client_id,
     ClientSession *session = &sessions[client_id];
     int result;
     int room_id;
+    int member_id;
 
     switch (command->type) {
     case PROTOCOL_COMMAND_ROOM_CREATE:
@@ -168,8 +169,9 @@ static void handle_command(ClientSession *sessions, int client_id,
             return;
         }
         session->room_id = room_id;
-        send_ok(session->fd, "ROOM_CREATE", 1, room_id);
-        broadcast_room_event(room_id, sessions,
+        member_id = room_get_member_id(room_id, session->fd);
+        send_room_entered(session->fd, room_id, member_id, "ROOM_CREATE");
+        broadcast_room_event(room_id,
                              ROOM_BROADCAST_MEMBERS, -1, 0, 0);
         return;
     case PROTOCOL_COMMAND_ROOM_JOIN:
@@ -181,8 +183,9 @@ static void handle_command(ClientSession *sessions, int client_id,
             return;
         }
         session->room_id = command->room_id;
-        send_ok(session->fd, "ROOM_JOIN", 1, command->room_id);
-        broadcast_room_event(command->room_id, sessions,
+        member_id = room_get_member_id(session->room_id, session->fd);
+        send_room_entered(session->fd, session->room_id, member_id, "ROOM_JOIN");
+        broadcast_room_event(command->room_id,
                              ROOM_BROADCAST_MEMBERS, -1, 0, 0);
         return;
     case PROTOCOL_COMMAND_ROOM_LEAVE:
@@ -196,7 +199,7 @@ static void handle_command(ClientSession *sessions, int client_id,
         }
         session->room_id = -1;
         send_ok(session->fd, "ROOM_LEAVE", 1, room_id);
-        broadcast_room_event(room_id, sessions,
+        broadcast_room_event(room_id,
                              ROOM_BROADCAST_MEMBERS, -1, 0, 0);
         return;
     case PROTOCOL_COMMAND_READY:
@@ -209,7 +212,7 @@ static void handle_command(ClientSession *sessions, int client_id,
         }
         
         send_ok(session->fd, "READY", 0, 0);
-        broadcast_room_event(session->room_id, sessions,
+        broadcast_room_event(session->room_id,
                             ROOM_BROADCAST_READY, session->fd, 1, 0);
     
         if(result == ROOM_ALL_READY){
@@ -219,7 +222,7 @@ static void handle_command(ClientSession *sessions, int client_id,
                             session->room_id, state_result);
                     return;
                 }
-            broadcast_room_event(session->room_id, sessions,
+            broadcast_room_event(session->room_id,
                                 ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Charater, 0);
         }
 
@@ -234,7 +237,7 @@ static void handle_command(ClientSession *sessions, int client_id,
             return;
         }
         send_ok(session->fd, "SELECT", 0, 0);
-        broadcast_room_event(session->room_id, sessions,
+        broadcast_room_event(session->room_id,
                             ROOM_BROADCAST_SELECTED, session->fd, command->character_id, 1);
         if(result == ROOM_ALL_SELECT){
             int state_result = room_change_state(session->room_id);
@@ -244,7 +247,7 @@ static void handle_command(ClientSession *sessions, int client_id,
                     return;
                 }
             
-            broadcast_room_event(session->room_id, sessions,
+            broadcast_room_event(session->room_id,
                                 ROOM_BROADCAST_STATE_CHANGE, session->fd, Game_start, 0);
         }
         
@@ -265,7 +268,7 @@ static void remove_disconnected_session(ClientSession *sessions, int client_id)
     session->fd = -1;
     session->room_id = -1;
     if (room_id >= 0)
-        broadcast_room_event(room_id, sessions,
+        broadcast_room_event(room_id,
                              ROOM_BROADCAST_MEMBERS, -1, 0, 0);
 }
 
@@ -344,7 +347,7 @@ int server_main(Network *net)
                         break;
                     }
                     else if(result == ROOM_ERROR_ALREADY_LOCKED) continue;
-                    broadcast_room_event(i, sessions,
+                    broadcast_room_event(i,
                                         ROOM_BROADCAST_SELECTED, fds[j], result, 1);
                 }
                 if(flag)  break;
@@ -354,7 +357,7 @@ int server_main(Network *net)
                             i, state_result);
                     continue;
                 }
-                broadcast_room_event(i, sessions,
+                broadcast_room_event(i,
                                 ROOM_BROADCAST_STATE_CHANGE, -1, Game_start, 0);//only timeout on character selection
             }
             else if (timeout_result < 0 &&

@@ -47,6 +47,8 @@ ProtocolParseResult protocol_parse(char *message, size_t length,
 const char *protocol_parse_result_name(ProtocolParseResult result);
 int protocol_format_ok(char *output, size_t capacity,
                        const char *request, int include_value, int value);
+int protocol_format_room_entered(char *output, size_t capacity,
+                                 int room_id, int member_id, const char *command);
 int protocol_format_error(char *output, size_t capacity,
                           const char *request, const char *error_code);
 int protocol_format_room_members(char *output, size_t capacity,

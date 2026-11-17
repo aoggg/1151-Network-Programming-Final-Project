@@ -115,6 +115,18 @@ int protocol_format_ok(char *output, size_t capacity,
     return finish_format(written, capacity);
 }
 
+int protocol_format_room_entered(char *output, size_t capacity,
+                                 int room_id, int member_id, const char *command)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || command == NULL)
+        return -1;
+    written = snprintf(output, capacity, "OK %s %d %d\n",
+                       command, room_id, member_id);
+    return finish_format(written, capacity);
+}
+
 int protocol_format_error(char *output, size_t capacity,
                           const char *request, const char *error_code)
 {

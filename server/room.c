@@ -8,6 +8,7 @@ static void player_reset(Player *player)
     player->ready = 0;
     player->locked = 0;
     player->client_fd = -1;
+    player->member_id = -1;
 }
 
 static int get_room(int roomid, Room **room)
@@ -51,6 +52,7 @@ int room_init(int connfd)
             for(int j = 0; j < ROOM_MAX_PLAYERS; j++)
                 player_reset(&room->player[j]);
             room->player[0].client_fd = connfd;
+            room->player[0].member_id = 0;
             room->room_owner_fd = connfd;
             room->state = Wait_for_join;
             room->timeout_used = 0;
@@ -70,6 +72,7 @@ int room_join(int roomid, int connfd)
     Room *room;
     int result;
     int empty_index = -1;
+    int member_id = 0;
 
     if(connfd < 0) return ROOM_ERROR_INVALID_ARGUMENT;
     result = get_room(roomid, &room);
@@ -84,8 +87,20 @@ int room_join(int roomid, int connfd)
     }
     if(empty_index < 0) return ROOM_ERROR_FULL;
 
+    for(member_id = 0; member_id < ROOM_MAX_PLAYERS; member_id++){
+        int used = 0;
+        for(int i = 0; i < room->client_cnt; i++){
+            if(room->player[i].member_id == member_id){
+                used = 1;
+                break;
+            }
+        }
+        if(!used) break;
+    }
+
     player_reset(&room->player[empty_index]);
     room->player[empty_index].client_fd = connfd;
+    room->player[empty_index].member_id = member_id;
     room->client_cnt += 1;
     return roomid;
 }
@@ -180,6 +195,20 @@ int room_get_clients(int roomid, int *output_fds)
     for(int i = 0; i < room->client_cnt; i++)
         output_fds[i] = room->player[i].client_fd;
     return room->client_cnt;
+}
+
+int room_get_member_id(int roomid, int connfd)
+{
+    Room *room;
+    int result;
+    int player_index;
+
+    if(connfd < 0) return ROOM_ERROR_INVALID_ARGUMENT;
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+    player_index = find_player_index(room, connfd);
+    if(player_index < 0) return player_index;
+    return room->player[player_index].member_id;
 }
 
 int room_timeout(int roomid)
