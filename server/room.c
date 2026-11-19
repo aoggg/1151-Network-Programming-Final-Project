@@ -282,12 +282,14 @@ int player_ready(int roomid, int connfd){
         return ROOM_ERROR_ALREADY_READY;
 
     room->player[player_index].ready = 1;
-    int flag = 1;
+    int num = 0, flag = 1;
     for(int i = 0; i < room->client_cnt; i++){
         flag &= room->player[i].ready;
+        num += room->player[i].ready;
+
     }
 
-    if(flag) return ROOM_ALL_READY;
+    if(flag && num > 1) return ROOM_ALL_READY;
     return ROOM_SUCCESS;
 
 }
