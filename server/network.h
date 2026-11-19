@@ -2,6 +2,7 @@
 #define NETWORK_H
 
 #include "unp.h"
+#include "common.h"
 
 #define MaxClinet 4
 #define BufferSize 1000

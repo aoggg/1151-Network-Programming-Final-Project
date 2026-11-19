@@ -15,10 +15,9 @@
 
 #include "unp.h"
 #include <stdlib.h>
+#include "game.h"
+#include "common.h"
 
-#define Max_room 1
-#define ROOM_MAX_PLAYERS 4
-#define ROOM_CHARACTER_COUNT 4
 
 typedef enum {
     ROOM_SUCCESS = 1,
@@ -45,13 +44,6 @@ typedef enum {
     ROOM_TIMEOUT_EXPIRED = 1
 } RoomTimeoutResult;
 
-typedef enum{
-    Select_Charater = 1,
-    Game_start = 2,
-    Game_end = 3,
-    Wait_for_join = 0
-}State;
-
 typedef struct{
     int character_id, ready, locked, client_fd, member_id;
 }Player;
@@ -61,6 +53,7 @@ typedef struct{
     int room_owner_fd, timeout_used, room_id, client_cnt;
     Player player[ROOM_MAX_PLAYERS];
     State state;
+    Game game;
 }Room;
 
 int room_init(int connfd);
@@ -76,6 +69,8 @@ void room_close(int roomid);
 int room_get_clients(int roomid, int *output_fds);
 
 int room_get_member_id(int roomid, int connfd);
+
+int room_get_state(int roomid);
 
 int room_timeout(int roomid);
 

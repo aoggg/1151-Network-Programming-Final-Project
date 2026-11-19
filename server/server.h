@@ -13,6 +13,8 @@
 #define SERVER_H
 
 #include "network.h"
+#include "protocol.h"
+#include "room.h"
 
 int server_main(Network *net);
 

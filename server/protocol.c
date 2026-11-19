@@ -194,7 +194,7 @@ int protocol_format_player_change_state(char *output, size_t capacity,
 {
     int written;
 
-    if(output == NULL || capacity == 0 || state < Wait_for_join || state > Game_end)
+    if(output == NULL || capacity == 0 || state < Wait_For_Join || state > Game_End)
         return -1;
     written = snprintf(output, capacity, "STATE_CHANGE_TO %d\n",
                        state);

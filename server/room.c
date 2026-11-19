@@ -54,7 +54,7 @@ int room_init(int connfd)
             room->player[0].client_fd = connfd;
             room->player[0].member_id = 0;
             room->room_owner_fd = connfd;
-            room->state = Wait_for_join;
+            room->state = Wait_For_Join;
             room->timeout_used = 0;
             room->timeout.tv_sec = 0;
             room->timeout.tv_nsec = 0;
@@ -77,7 +77,7 @@ int room_join(int roomid, int connfd)
     if(connfd < 0) return ROOM_ERROR_INVALID_ARGUMENT;
     result = get_room(roomid, &room);
     if(result < 0) return result;
-    if(room->state != Wait_for_join) return ROOM_ERROR_INVALID_STATE;
+    if(room->state != Wait_For_Join) return ROOM_ERROR_INVALID_STATE;
 
     for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
         if(room->player[i].client_fd == connfd)
@@ -138,27 +138,43 @@ int room_change_state(int roomid)
 
     if(result < 0) return result;
     switch(room->state){
-        case Wait_for_join:
+        case Wait_For_Join:
             for(int i = 0; i < room->client_cnt; i++){
                 room->player[i].character_id = -1;
             }
             if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
                 return ROOM_ERROR_CLOCK;
-            room->state = Select_Charater;
+            room->state = Select_Character;
             room->timeout.tv_sec += 10;
             room->timeout_used = 1;
             break;
-        case Select_Charater:
+        case Select_Character:
 
-            room->state = Game_start;
+            
+            if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
+                return ROOM_ERROR_CLOCK;
+            room->timeout.tv_sec += 2;
+            room->state = Select_Character_Countdown;
+            room->timeout_used = 1;
+            break;
+        case Select_Character_Countdown:
+            
+            if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
+                return ROOM_ERROR_CLOCK;
+            room->timeout.tv_sec += 3;
+            room->state = Game_Start_Countdown;
+            room->timeout_used = 1;
+            break;
+        case Game_Start_Countdown:
+            room->state = Game_Start;
             room->timeout_used = 0;
             break;
-        case Game_start:
-            room->state = Game_end;
+        case Game_Start:
+            room->state = Game_End;
             room->timeout_used = 0;
             break;
-        case Game_end:
-            room->state = Wait_for_join;
+        case Game_End:
+            room->state = Wait_For_Join;
             room->timeout_used = 0;
             break;
         default:
@@ -175,7 +191,7 @@ void room_close(int roomid)
     for(int i = 0; i < ROOM_MAX_PLAYERS; i++)
         player_reset(&room->player[i]);
     room->room_owner_fd = -1;
-    room->state = Wait_for_join;
+    room->state = Wait_For_Join;
     room->timeout_used = 0;
     room->room_id = -1;
     room->client_cnt = 0;
@@ -211,6 +227,17 @@ int room_get_member_id(int roomid, int connfd)
     return room->player[player_index].member_id;
 }
 
+int room_get_state(int roomid)
+{
+    Room *room;
+    int result;
+
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+    int state = room -> state;
+    return state;
+}
+
 int room_timeout(int roomid)
 {
     Room *room;
@@ -239,7 +266,7 @@ int select_character(int roomid, int connfd, int ch_id)
 
     result = get_room(roomid, &room);
     if(result < 0) return result;
-    if(room->state != Select_Charater) return ROOM_ERROR_INVALID_STATE;
+    if(room->state != Select_Character) return ROOM_ERROR_INVALID_STATE;
 
     player_index = find_player_index(room, connfd);
     if(player_index < 0) return player_index;
@@ -274,7 +301,7 @@ int player_ready(int roomid, int connfd){
 
     result = get_room(roomid, &room);
     if(result < 0) return result;
-    if(room->state != Wait_for_join) return ROOM_ERROR_INVALID_STATE;
+    if(room->state != Wait_For_Join) return ROOM_ERROR_INVALID_STATE;
 
     player_index = find_player_index(room, connfd);
     if(player_index < 0) return player_index;
@@ -303,7 +330,7 @@ int random_charactor(int roomid, int connfd){
 
     result = get_room(roomid, &room);
     if(result < 0) return result;
-    if(room->state != Select_Charater) return ROOM_ERROR_INVALID_STATE;
+    if(room->state != Select_Character) return ROOM_ERROR_INVALID_STATE;
 
     player_index = find_player_index(room, connfd);
     if(player_index < 0) return player_index;

@@ -1,8 +1,5 @@
 #include "server.h"
 
-#include "protocol.h"
-#include "room.h"
-
 #include <stdio.h>
 #include <string.h>
 
@@ -223,7 +220,7 @@ static void handle_command(ClientSession *sessions, int client_id,
                     return;
                 }
             broadcast_room_event(session->room_id,
-                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Charater, 0);
+                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character, 0);
         }
 
         return;
@@ -248,10 +245,12 @@ static void handle_command(ClientSession *sessions, int client_id,
                 }
             
             broadcast_room_event(session->room_id,
-                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Game_start, 0);
+                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character_Countdown, 0);
         }
         
         return;
+    case PROTOCOL_COMMAND_MOVE:
+        
     }
 }
 
@@ -335,30 +334,61 @@ int server_main(Network *net)
         for (int i = 0; i < Max_room; i++) {
             int timeout_result = room_timeout(i);
             if (timeout_result == ROOM_TIMEOUT_EXPIRED) {
-                int fds[PROTOCOL_MAX_MEMBERS];
-                int member_count = room_get_clients(i, fds);
-                int flag = 0;
-                for(int j = 0; j < member_count; j++){
-                    int result = random_charactor(i, fds[j]);
-                    if (result < 0 && result != ROOM_ERROR_ALREADY_LOCKED) {
-                        fprintf(stderr, "character select failed: %d\n",
-                                result);
-                        flag = 1;
-                        break;
+                int state = room_get_state(i);
+                if(state < 0) continue;
+                switch (state)
+                {
+                case Select_Character:{
+                    int fds[PROTOCOL_MAX_MEMBERS];
+                    int member_count = room_get_clients(i, fds);
+                    int flag = 0;
+                    for(int j = 0; j < member_count; j++){
+                        int result = random_charactor(i, fds[j]);
+                        if (result < 0 && result != ROOM_ERROR_ALREADY_LOCKED) {
+                            fprintf(stderr, "character select failed: %d\n",
+                                    result);
+                            flag = 1;
+                            break;
+                        }
+                        else if(result == ROOM_ERROR_ALREADY_LOCKED) continue;
+                        broadcast_room_event(i,
+                                            ROOM_BROADCAST_SELECTED, fds[j], result, 1);
                     }
-                    else if(result == ROOM_ERROR_ALREADY_LOCKED) continue;
-                    broadcast_room_event(i,
-                                        ROOM_BROADCAST_SELECTED, fds[j], result, 1);
+                    if(flag)  break;
+                    int state_result = room_change_state(i);
+                    if (state_result < 0){
+                        fprintf(stderr, "room %d state change failed: %d\n",
+                                i, state_result);
+                        continue;
+                    }
+                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Select_Character_Countdown, 0);
+                
+                    break;
                 }
-                if(flag)  break;
-                int state_result = room_change_state(i);
-                if (state_result < 0){
-                    fprintf(stderr, "room %d state change failed: %d\n",
-                            i, state_result);
-                    continue;
+                case Select_Character_Countdown:{
+                    int state_result = room_change_state(i);
+                    if (state_result < 0){
+                        fprintf(stderr, "room %d state change failed: %d\n",
+                                i, state_result);
+                        continue;
+                    }
+                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start_Countdown, 0);
+                    break;
+                }    
+                case Game_Start_Countdown:{
+                    int state_result = room_change_state(i);
+                    if (state_result < 0){
+                        fprintf(stderr, "room %d state change failed: %d\n",
+                                i, state_result);
+                        continue;
+                    }
+                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start, 0);
+                    break;
+                }    
+                default:
+                    break;
                 }
-                broadcast_room_event(i,
-                                ROOM_BROADCAST_STATE_CHANGE, -1, Game_start, 0);//only timeout on character selection
+
             }
             else if (timeout_result < 0 &&
                      timeout_result != ROOM_ERROR_NOT_FOUND) {
