@@ -22,6 +22,7 @@ static ProtocolParseResult parse_int(const char *text, int *value)
     return PROTOCOL_PARSE_OK;
 }
 
+// if new protocal come here
 ProtocolParseResult protocol_parse(char *message, size_t length,
                                    ProtocolCommand *command)
 {
@@ -77,6 +78,29 @@ ProtocolParseResult protocol_parse(char *message, size_t length,
         if (result != PROTOCOL_PARSE_OK)
             return result;
         command->type = PROTOCOL_COMMAND_SELECT;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "MOVE") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->direction);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        if(command->direction < up || command->direction > right)
+            return PROTOCOL_PARSE_INVALID_INTEGER;
+        command->type = PROTOCOL_COMMAND_MOVE;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "SKILL") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_SKILL;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "PUT_BOMB") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_PUT_BOMB;
         return PROTOCOL_PARSE_OK;
     }
     return PROTOCOL_PARSE_UNKNOWN_COMMAND;
@@ -200,3 +224,30 @@ int protocol_format_player_change_state(char *output, size_t capacity,
                        state);
     return finish_format(written, capacity);
 }
+
+
+
+int protocol_format_player_move(char *output, size_t capacity,
+                                int member_id, int posx, int posy)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
+        return -1;
+    written = snprintf(output, capacity, "PLAYER %d MOVE_TO %d %d\n",
+                       member_id, posx, posy);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_player_hit(char *output, size_t capacity,
+                                int member_id, int posx, int posy)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
+        return -1;
+    written = snprintf(output, capacity, "PLAYER %d HIT_AND_MOVE_TO %d %d\n",
+                       member_id, posx, posy);
+    return finish_format(written, capacity);
+}
+

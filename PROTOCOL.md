@@ -1,6 +1,6 @@
 # Client／Server 通訊協定
 
-本文件只描述 Client 串接目前 Server 時需要的訊息格式。
+本文件描述 Client 串接目前 Server 時實際支援的訊息格式。
 
 ## 1. 設計原則
 
@@ -8,307 +8,310 @@
 
 - 指令名稱使用 ASCII 大寫字母。
 - 指令和參數以一個或多個空白分隔。
-- 每則訊息必須以 `\n` 結尾。
-- 每行最多 999 bytes，不包含字串結尾 `\0`。
+- 每則訊息必須以 \n 結尾。
+- 每行最多 999 bytes，不包含字串結尾 \0。
 - 整數使用十進位文字表示。
-- Client 不傳送 fd；玩家身分由連線決定。
-- TCP 不保留訊息邊界。一次 `read()` 可能只取得部分訊息，也可能同時取得多行。
-- Client 必須累積收到的資料，再依 `\n` 逐行處理。
-- 房間與遊戲狀態以 Server 的回覆及廣播為準。
-
-例如一次 `read()` 可能取得：
-
-```text
-OK ROOM_JOIN 0\n
-ROOM_MEMBERS 0 2 1 2\n
-```
-
-Client 必須把它拆成兩則訊息。
+- Client 不傳送 fd 或 member ID；玩家身分由 TCP 連線決定。
+- TCP 不保留訊息邊界。一次 read() 可能取得部分訊息或多行訊息。
+- Client 必須累積接收資料，再依 \n 逐行處理。
+- Client 同時只會位於一間房，因此房內事件不重複攜帶 room ID。
+- 房間狀態、玩家位置與碰撞結果以 Server 訊息為準。
 
 ## 2. Client 傳送的指令
 
 ### 2.1 建立房間
 
-```text
+~~~text
 ROOM_CREATE\n
-```
-
-用途：建立房間，發送者成為第一位成員。
+~~~
 
 成功：
 
-```text
-OK ROOM_CREATE <room_id>\n
-```
+~~~text
+OK ROOM_CREATE <room_id> <member_id>\n
+~~~
 
 可能的錯誤：
 
-```text
+~~~text
 ERROR ROOM_CREATE ALREADY_IN_ROOM\n
 ERROR ROOM_CREATE NO_ROOM_SLOT\n
-```
+~~~
 
 ### 2.2 加入房間
 
-```text
+~~~text
 ROOM_JOIN <room_id>\n
-```
+~~~
 
-用途：加入指定房間。
+成功回覆包含房間編號與該玩家在房內的 member ID：
 
-成功：
-
-```text
-OK ROOM_JOIN <room_id>\n
-```
+~~~text
+OK ROOM_JOIN <room_id> <member_id>\n
+~~~
 
 可能的錯誤：
 
-```text
+~~~text
 ERROR ROOM_JOIN ALREADY_IN_ROOM\n
 ERROR ROOM_JOIN INVALID_ROOM_ID\n
 ERROR ROOM_JOIN ROOM_NOT_FOUND\n
 ERROR ROOM_JOIN ROOM_NOT_JOINABLE\n
 ERROR ROOM_JOIN ROOM_FULL\n
 ERROR ROOM_JOIN INVALID_ARGUMENT\n
-ERROR ROOM_JOIN ROOM_ERROR\n
-```
+~~~
 
 ### 2.3 離開房間
 
-```text
+~~~text
 ROOM_LEAVE\n
-```
-
-用途：離開目前房間，不附帶 room ID。
+~~~
 
 成功：
 
-```text
+~~~text
 OK ROOM_LEAVE <room_id>\n
-```
+~~~
+
+目前只允許在等待加入階段離房。
 
 可能的錯誤：
 
-```text
+~~~text
 ERROR ROOM_LEAVE NOT_IN_ROOM\n
 ERROR ROOM_LEAVE ROOM_ERROR\n
-```
+~~~
 
 ### 2.4 準備
 
-```text
+~~~text
 READY\n
-```
-
-用途：把自己的狀態設為 ready。此指令不接受參數。
+~~~
 
 成功：
 
-```text
+~~~text
 OK READY\n
-```
+~~~
 
-成功後，房內所有 Client 都會收到 `PLAYER_READY`。當所有玩家都 ready，Server 會進入選角階段並廣播 `STATE_CHANGE_TO 1`。
+成功後，房內所有 Client 都會收到：
+
+~~~text
+PLAYER_READY <member_id> 1\n
+~~~
+
+至少需要兩位玩家，而且所有玩家都 Ready，房間才會進入選角階段。
 
 可能的錯誤：
 
-```text
+~~~text
 ERROR READY NOT_IN_ROOM\n
 ERROR READY ALREADY_READY\n
 ERROR READY INVALID_ROOM_STATE\n
 ERROR READY ROOM_ERROR\n
-```
+~~~
 
 ### 2.5 選擇並鎖定角色
 
-```text
+~~~text
 SELECT <character_id>\n
-```
+~~~
 
-用途：選擇角色並立即鎖定。目前合法 `character_id` 為 0 到 3，角色不能重複。
+目前合法 character_id 為 0 到 3，且同房角色不能重複。SELECT 成功後會立即鎖定。
 
 成功：
 
-```text
+~~~text
 OK SELECT\n
-```
+~~~
 
-成功後，房內所有 Client 都會收到 `PLAYER_SELECTED`。所有玩家都完成選角時，Server 會進入遊戲階段並廣播 `STATE_CHANGE_TO 2`。
+成功後，房內所有 Client 都會收到：
+
+~~~text
+PLAYER_SELECTED <member_id> <character_id> 1\n
+~~~
 
 可能的錯誤：
 
-```text
+~~~text
 ERROR SELECT NOT_IN_ROOM\n
 ERROR SELECT INVALID_ROOM_STATE\n
 ERROR SELECT INVALID_CHARACTER_ID\n
 ERROR SELECT CHARACTER_UNAVAILABLE\n
 ERROR SELECT ALREADY_LOCKED\n
 ERROR SELECT ROOM_ERROR\n
-```
+~~~
 
-## 3. Server 傳送的訊息
+### 2.6 移動
 
-### 3.1 操作成功
+~~~text
+MOVE <direction>\n
+~~~
 
-```text
-OK <request_name> [value]\n
-```
+Client 只傳送移動方向，不傳座標。方向值如下：
 
-目前實際使用：
+| direction | 方向 |
+|---:|---|
+| 0 | 上 |
+| 1 | 下 |
+| 2 | 左 |
+| 3 | 右 |
 
-```text
-OK ROOM_CREATE <room_id>\n
-OK ROOM_JOIN <room_id>\n
-OK ROOM_LEAVE <room_id>\n
-OK READY\n
-OK SELECT\n
-```
+MOVE 只在 Game_Start 狀態合法。
 
-Client 收到 `OK` 後，才把該請求視為成功。
+操作被 Server 接受時：
 
-### 3.2 操作失敗
+~~~text
+OK MOVE\n
+~~~
 
-```text
+正常移動後，房內所有 Client（包含操作玩家）都會收到：
+
+~~~text
+PLAYER <member_id> MOVE_TO <x> <y>\n
+~~~
+
+x、y 是 Server 驗證後的權威格子座標，目前範圍皆為 0 到 19。
+
+可能的錯誤：
+
+~~~text
+ERROR MOVE NOT_IN_ROOM\n
+ERROR MOVE INVALID_ROOM_STATE\n
+ERROR MOVE INVAILD_PLAYER\n
+ERROR MOVE INVAILD_STATE\n
+ERROR MOVE INVAILD_MOVE\n
+~~~
+
+目前實作中的 INVAILD_* 拼字即為線上實際傳送內容，Client 應先依此處理。
+
+## 3. Server 主動訊息
+
+### 3.1 操作成功與失敗
+
+~~~text
+OK <request_name> [value...]\n
 ERROR <request_name> <error_code>\n
-```
+~~~
 
-`request_name` 是原指令名稱。若輸入無法解析為合法指令，名稱為 `COMMAND`。
+Client 收到對應的 OK 後，才能把該請求視為已接受。Server 主動廣播可能緊接在 OK 後面，甚至出現在同一次 read()。
 
-Client 收到 `ERROR` 後，不應套用該操作預期造成的狀態改變。
+若整行無法解析，ERROR 的 request_name 為 COMMAND。
 
-### 3.3 房間成員快照
+### 3.2 房間成員快照
 
-```text
+~~~text
 ROOM_MEMBERS <room_id> <member_count> <member_id...>\n
-```
+~~~
 
-用途：建立房間、加入、離開或斷線後，通知房內成員最新名單。
+建立、加入、離開或斷線後，Server 會向房內成員廣播最新快照。
 
-- `room_id`：房間編號。
-- `member_count`：後續 member ID 的數量。
-- `member_id...`：房內玩家編號。
+目前 member ID：
+
+- 範圍為 0 到 3。
+- 不是 fd，也不是 Network Client slot。
+- 玩家仍在房間時保持不變，即使 Server 壓縮內部 Room 陣列。
+- 玩家離房後，空出的 ID 可以由之後加入的玩家重用。
 
 範例：
 
-```text
-ROOM_MEMBERS 0 3 1 2 4\n
-```
+~~~text
+ROOM_MEMBERS 0 2 0 1\n
+~~~
 
-目前 `member_id` 是 Server 的 Client slot，範圍為 1 到 4；它不是 fd，也不保證重新連線後保持相同。
+### 3.3 玩家 Ready
 
-### 3.4 玩家 ready 廣播
-
-```text
+~~~text
 PLAYER_READY <member_id> <ready>\n
-```
+~~~
 
-用途：通知同房 Client，指定玩家的 ready 狀態已改變。
+目前 Ready 成功時 ready 為 1。
 
-- `member_id`：狀態改變的玩家。
-- `ready`：`1` 表示已 ready，`0` 表示未 ready。
+### 3.4 玩家選角
 
-目前 READY 成功時的範例：
-
-```text
-PLAYER_READY 2 1\n
-```
-
-這類房內事件不包含 room ID，因為一個 Client 同時只會位於一間房。
-
-### 3.5 玩家選角廣播
-
-```text
+~~~text
 PLAYER_SELECTED <member_id> <character_id> <locked>\n
-```
+~~~
 
-用途：通知同房 Client，指定玩家的角色與鎖定狀態。
+目前 SELECT 成功或選角逾時自動分配後，locked 為 1。
 
-- `member_id`：選角玩家。
-- `character_id`：角色編號。
-- `locked`：`1` 表示已鎖定，`0` 表示尚未鎖定。
+### 3.5 房間階段改變
 
-目前 `SELECT` 成功後會立即鎖定：
-
-```text
-PLAYER_SELECTED 2 3 1\n
-```
-
-選角倒數到期時，Server 會替尚未鎖定的玩家分配未被使用的角色，並為每位被自動分配的玩家廣播同一種訊息。
-
-### 3.6 房間階段改變
-
-```text
+~~~text
 STATE_CHANGE_TO <state>\n
-```
+~~~
 
-用途：通知房內所有 Client 切換畫面或流程。
+| state | 名稱 | 用途 |
+|---:|---|---|
+| 0 | Wait_For_Join | 等待玩家加入與 Ready。 |
+| 1 | Select_Character | 玩家選角，最長約 10 秒。 |
+| 2 | Select_Character_Countdown | 選角完成後約 2 秒過場。 |
+| 3 | Game_Start_Countdown | 遊戲開始前約 3 秒倒數。 |
+| 4 | Game_Start | 遊戲操作階段，MOVE 在此階段合法。 |
+| 5 | Game_End | 遊戲結束。 |
 
-目前狀態值：
+目前已驗證流程：
 
-| `state` | 意義 |
-|---:|---|
-| `0` | `Wait_for_join`，等待玩家／Lobby。 |
-| `1` | `Select_Charater`，選角階段。 |
-| `2` | `Game_start`，遊戲進行階段。 |
-| `3` | `Game_end`，遊戲結束階段。 |
-
-目前可能的流程：
-
-```text
-所有玩家 READY
+~~~text
+全員 READY
 → STATE_CHANGE_TO 1
-→ 所有人完成 SELECT，或選角倒數到期
+→ 全員 SELECT 或選角逾時
 → STATE_CHANGE_TO 2
-```
+→ STATE_CHANGE_TO 3
+→ STATE_CHANGE_TO 4
+~~~
 
-Client 不應只因本地倒數到 0 就自行進入遊戲，必須等待 `STATE_CHANGE_TO 2`。
+Client 可以自行顯示每秒倒數，但必須等待 Server 的下一個 STATE_CHANGE_TO 才能正式切換階段。
 
-## 4. 格式錯誤
+目前 STATE_CHANGE_TO 4 不攜帶地圖與出生位置快照，Client 端仍需和 Server 使用相同地圖與初始化約定。
 
-無法解析指令時：
+### 3.6 正常移動
 
-```text
+~~~text
+PLAYER <member_id> MOVE_TO <x> <y>\n
+~~~
+
+這是 Server 保存並廣播的權威位置。
+
+### 3.7 玩家碰撞
+
+當 MOVE 進入其他玩家所在格時，Server 將這次操作視為已接受，先回覆：
+
+~~~text
+OK MOVE\n
+~~~
+
+接著依序向房內所有 Client 廣播：
+
+~~~text
+PLAYER <mover_id> MOVE_TO <collision_x> <collision_y>\n
+PLAYER <mover_id> HIT_AND_MOVE_TO <mover_final_x> <mover_final_y>\n
+PLAYER <other_id> HIT_AND_MOVE_TO <other_final_x> <other_final_y>\n
+~~~
+
+第一則 MOVE_TO 是碰撞動畫的接觸位置；後兩則 HIT_AND_MOVE_TO 是 Server 保存的最終位置。Client 應依序播放移動、碰撞和擊退動畫，並以前述最終位置更新權威狀態。
+
+目前首次碰撞後，兩位玩家都會進入 dizzy。暈眩恢復及多重碰撞尚未納入目前協定流程。
+
+## 4. 指令解析錯誤
+
+~~~text
 ERROR COMMAND <parse_error>\n
-```
+~~~
 
 | 錯誤碼 | 意義 |
 |---|---|
-| `EMPTY` | 空行或沒有指令名稱。 |
-| `UNKNOWN_COMMAND` | 未知指令。 |
-| `ARGUMENT_COUNT` | 缺少參數或有多餘參數。 |
-| `INVALID_INTEGER` | 整數參數格式錯誤。 |
-| `OUT_OF_RANGE` | 整數超出 `int` 範圍。 |
+| EMPTY | 空行或沒有指令名稱。 |
+| UNKNOWN_COMMAND | 未知指令。 |
+| ARGUMENT_COUNT | 缺少參數或有多餘參數。 |
+| INVALID_INTEGER | 參數不是合法整數，或 MOVE 方向不在 0 到 3。 |
+| OUT_OF_RANGE | 整數超出 C int 範圍。 |
 
-## 5. 操作錯誤碼
+## 5. Client 處理要求
 
-| 錯誤碼 | 意義 |
-|---|---|
-| `ALREADY_IN_ROOM` | 已在房間，不能再次建房或加入。 |
-| `NOT_IN_ROOM` | 操作要求玩家已在房間。 |
-| `NO_ROOM_SLOT` | 沒有可建立的房間位置。 |
-| `INVALID_ROOM_ID` | 房間編號超出範圍。 |
-| `ROOM_NOT_FOUND` | 房間不存在。 |
-| `ROOM_NOT_JOINABLE` | 房間階段不允許加入。 |
-| `ROOM_FULL` | 房間已滿。 |
-| `INVALID_ARGUMENT` | 操作參數無效。 |
-| `INVALID_ROOM_STATE` | 目前房間階段不允許此操作。 |
-| `ALREADY_READY` | 玩家已經 ready。 |
-| `INVALID_CHARACTER_ID` | 角色編號無效。 |
-| `CHARACTER_UNAVAILABLE` | 角色已被其他玩家選擇。 |
-| `ALREADY_LOCKED` | 玩家已鎖定角色。 |
-| `ROOM_ERROR` | 其他房間操作錯誤。 |
-
-## 6. Client 處理順序
-
-目前沒有 request ID。Client 應等待一項狀態變更請求的 `OK` 或 `ERROR`，再執行依賴該結果的下一項操作。
-
-Server 主動廣播可能緊接在 `OK` 後面，也可能和 `OK` 出現在同一次 `read()`。例如：
-
-```text
-OK READY\n
-PLAYER_READY 2 1\n
-STATE_CHANGE_TO 1\n
-```
-
-Client 必須逐行辨認訊息類型。
+- 累積 TCP 資料並逐行解析，不能假設一次 recv() 對應一則訊息。
+- 房間操作應等待 OK 或 ERROR，再進行依賴該結果的下一步。
+- 廣播也會傳給事件發起者。
+- Client 應以 member ID 管理房內角色，不應使用成員清單的位置當作 ID。
+- 正常 MOVE 以 MOVE_TO 座標為準。
+- 碰撞時應完整處理三則連續廣播，再以兩則 HIT_AND_MOVE_TO 保存最終位置。

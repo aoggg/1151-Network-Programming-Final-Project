@@ -9,3 +9,17 @@
  * 4. 定義同時移動、交換位置與出生重疊等邊界規則。
  * 5. 回報位置與狀態變化，不直接傳送網路訊息。
  */
+
+
+#ifndef MOVE_H
+#define MOVE_H
+
+#include "unp.h"
+#include "game_types.h"
+#include "map.h"
+
+int move(Game *game, direction dir, MoveResult *res);
+
+int hit_test(Game *game, MoveResult *res, XY newpos);
+
+#endif

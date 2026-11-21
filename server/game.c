@@ -9,3 +9,70 @@
  * 4. 判斷剩一人生還的勝利與零人生還的平手，回報 room。
  * 5. 清理並重設本局資料；不重建既有網路連線，不直接操作 socket。
  */
+
+#include "game.h"
+
+int game_init(Game *game, int player_cnt, int *playerid){
+    if(player_cnt <= 0)
+        return Game_ERROR_NO_PLAYER;
+
+    map_init(game, 0);
+    game->player_cnt = player_cnt;
+    for(int i = 0; i < 4; i++) game->player[i].state = not_exist;
+    for(int i = 0; i < 4; i++){
+        if(playerid[i] < 0){
+            continue;
+        }
+        game->player[playerid[i]].bomb_used = 0;
+        game->player[playerid[i]].id = i;
+        game->player[playerid[i]].look = down;
+        game->player[playerid[i]].state = normal;
+        game->player[playerid[i]].pos.x = (game->map_length - 1) * (i % 2);
+        game->player[playerid[i]].pos.y = (game->map_length - 1) * (i / 2);
+   }
+
+   for(int i = 0; i < maxbomb; i++) game->bomb[i].state = unused;
+   //loadmap(game->map)
+   
+   return Game_SUCCESS;
+}
+
+
+int player_move(Game *game, direction dir, int player_id, MoveResult *res){
+    if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
+        return Game_ERROR_INVAILD_PLAYER;
+    
+    if(game->player[player_id].state == dead || game->player[player_id].state == dizzy)
+        return Game_ERROR_INVAILD_STATE;
+
+    int result = move(game, dir, res) ;
+    if(result < 0) return result;
+
+    return Game_SUCCESS;
+}
+
+
+int bomb_put(Game *game, int player_id){
+    if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
+        return Game_ERROR_INVAILD_PLAYER;
+    
+    if(game->player[player_id].state == dead || game->player[player_id].state == dizzy)
+        return Game_ERROR_INVAILD_STATE;
+
+    if(game->player[player_id].bomb_used == maxbomb4player)
+        return Game_ERROR_NO_MORE_BOMB;
+    //put bomb
+    return Game_SUCCESS;
+}
+
+int skill_use(Game *game, int player_id){
+    if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
+        return Game_ERROR_INVAILD_PLAYER;
+    
+    if(game->player[player_id].state == dead || game->player[player_id].state == dizzy)
+        return Game_ERROR_INVAILD_STATE;
+    
+    //use skill
+
+    return Game_SUCCESS;
+}

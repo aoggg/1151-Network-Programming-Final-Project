@@ -9,3 +9,21 @@
  * 4. 提供移動與爆炸所需查詢，修改可破壞牆並回報地圖變化。
  * 5. Server 保有權威地圖狀態；每局可從初始地圖重設。
  */
+
+#ifndef MAP_H
+#define MAP_H
+
+#include "unp.h"
+#include "game_types.h"
+#include "common.h"
+
+
+int map_init(Game *game, int map_id);
+
+int map_wall_destory(Game *game, XY pos);
+
+int vaild_move(Game *game, XY pos);
+
+
+
+#endif

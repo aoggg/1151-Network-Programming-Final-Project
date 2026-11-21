@@ -9,3 +9,42 @@
  * 4. 提供移動與爆炸所需查詢，修改可破壞牆並回報地圖變化。
  * 5. Server 保有權威地圖狀態；每局可從初始地圖重設。
  */
+#include "map.h"
+
+int map_init(Game *game, int map_id){
+    game->map_length = mapLength;
+
+
+    FILE *fp;
+    if(map_id == 0 ) fp = fopen(MAP_PATH, "r" );
+    else fp = fopen(MAP_PATH, "r" );//TODO more map type
+
+    for(int y = 0; y < mapLength; y++){
+        for(int x = 0; x < mapLength; x++){
+            char c;
+            fscanf(fp, "%c", &c);
+            if(c == '0') game->map[x][y] = road;
+            else if (c == '1') game->map[x][y] = wall;
+            else if (c == '2') game->map[x][y] = weakwall;
+            else if (c == '\n') continue;
+            else game->map[x][y] = road;
+        }
+        char c;
+        fscanf(fp, "%c", &c);//換行
+    }
+    fclose(fp);
+
+    return Game_SUCCESS;
+}
+
+int map_wall_destory(Game *game, XY pos){
+    if(game->map[pos.x][pos.y] == weakwall) return 1;
+    else return 0;
+}
+
+int vaild_move(Game *game, XY pos){
+    if(pos.x >= mapLength || pos.y >= mapLength || pos.x < 0 || pos.y < 0)
+        return 0;
+    if(game->map[pos.x][pos.y] == road) return 1;
+    else return 0;
+}

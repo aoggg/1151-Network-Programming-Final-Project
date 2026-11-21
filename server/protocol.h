@@ -29,17 +29,18 @@ typedef enum {
 
 typedef enum {
     PROTOCOL_PARSE_OK = 0,
-    PROTOCOL_PARSE_EMPTY,
-    PROTOCOL_PARSE_UNKNOWN_COMMAND,
-    PROTOCOL_PARSE_ARGUMENT_COUNT,
-    PROTOCOL_PARSE_INVALID_INTEGER,
-    PROTOCOL_PARSE_OUT_OF_RANGE
+    PROTOCOL_PARSE_EMPTY = -1,
+    PROTOCOL_PARSE_UNKNOWN_COMMAND = -2,
+    PROTOCOL_PARSE_ARGUMENT_COUNT = -3,
+    PROTOCOL_PARSE_INVALID_INTEGER = -4,
+    PROTOCOL_PARSE_OUT_OF_RANGE = -5
 } ProtocolParseResult;
 
 typedef struct {
     ProtocolCommandType type;
     int room_id;
     int character_id;
+    int direction;
 } ProtocolCommand;
 
 ProtocolParseResult protocol_parse(char *message, size_t length,
@@ -61,4 +62,8 @@ int protocol_format_player_selected(char *output, size_t capacity,
                                     int character_id, int locked);
 int protocol_format_player_change_state(char *output, size_t capacity,
                                         int state);
+int protocol_format_player_move(char *output, size_t capacity,
+                                int member_id, int posx, int posy);
+int protocol_format_player_hit(char *output, size_t capacity,
+                                int member_id, int posx, int posy);
 #endif

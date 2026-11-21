@@ -116,6 +116,7 @@ int room_leave(int roomid, int connfd)
     if(result < 0) return result;
     player_index = find_player_index(room, connfd);
     if(player_index < 0) return player_index;
+    if(room->state != Wait_For_Join) return ROOM_ERROR_INVALID_STATE;
 
     room->client_cnt -= 1;
     for(int i = player_index; i < ROOM_MAX_PLAYERS - 1; i++)
@@ -164,6 +165,9 @@ int room_change_state(int roomid)
             room->timeout.tv_sec += 3;
             room->state = Game_Start_Countdown;
             room->timeout_used = 1;
+            int mem_id[ROOM_MAX_PLAYERS];
+            for(int i = 0; i < ROOM_MAX_PLAYERS; i++) mem_id[i] = room->player[i].member_id;
+            game_init(&(room->game), room->client_cnt, mem_id);
             break;
         case Game_Start_Countdown:
             room->state = Game_Start;
@@ -352,4 +356,36 @@ int random_charactor(int roomid, int connfd){
         }while(room->player[player_index].character_id == -1);
     }
     return room->player[player_index].character_id;
+}
+
+int game_movement(int roomid, int connfd, char *command, int args, MoveResult *res){
+    Room *room;
+    int result;
+    
+    if(connfd < 0) return ROOM_ERROR_INVALID_ARGUMENT;
+
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+    if(room->state != Game_Start) return ROOM_ERROR_INVALID_STATE;
+
+
+    int idx = find_player_index(room, connfd);
+    if(idx < 0) return idx;
+
+    res->mover_id = room->player[idx].member_id;
+
+    if(strcmp(command,"MOVE") == 0){
+        result = player_move(&(room->game), args, res->mover_id, res);
+        return result;
+    }
+    else if(strcmp(command, "PUT_BOMB") == 0){
+        result = bomb_put(&(room->game), res->mover_id);
+        return result;
+    }
+    else if(strcmp(command, "SKILL") == 0){
+        result = skill_use(&(room->game), res->mover_id);
+        return result;
+    }
+
+    return ROOM_ERROR_INVALID_ARGUMENT;
 }

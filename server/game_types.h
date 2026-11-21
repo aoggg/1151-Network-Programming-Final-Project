@@ -9,3 +9,45 @@
  * 不定義全域狀態，避免模組間循環包含。
  */
 
+#ifndef GAMETYPE_H
+#define GAMETYPE_H
+
+#include "unp.h"
+#include "common.h"
+#define maxbomb 60
+
+typedef enum {
+    Game_SUCCESS = 1,
+    Game_ERROR_NO_MORE_BOMB = -35,
+    Game_ERROR = -31,
+    Game_ERROR_NO_PLAYER = -32,
+    Game_ERROR_MAP_CREATE_ERROR = -33,
+    Game_ERROR_INVAILD_PLAYER = -34,
+    Game_ERROR_INVAILD_STATE = -36,
+    Game_ERROR_INVAILD_MOVE = -37,
+    Game_ERROR_HIT = -38 //相撞
+} GameResult;
+
+typedef struct {
+    int mover_id;
+    XY mover_pos, temp_pos;
+
+    int collided;
+    int other_id;
+    XY other_pos;
+
+    PlayerState mover_state;
+    PlayerState other_state;
+} MoveResult;
+
+typedef struct game
+{
+    GamePlayer player[4];
+    Bomb bomb[maxbomb];
+    int player_cnt;
+    TileType map[20][20];
+    int map_length;
+}Game;
+
+
+#endif

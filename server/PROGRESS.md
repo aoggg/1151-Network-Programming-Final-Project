@@ -1,141 +1,165 @@
 # Server / Game Logic 進度彙整
 
-本文件記錄目前 Server 實際完成的功能、目前限制與下一階段。Client 訊息格式請參考根目錄 `PROTOCOL.md`。
+本文件記錄目前 Server 實際完成、已測試的功能與尚未完成範圍。Client 訊息格式請參考根目錄 PROTOCOL.md。
 
-## 1. 目前完成範圍
+## 1. 目前已驗證流程
 
-目前已完成進度表中的架構、Lobby 與選角主要流程：
+目前已使用兩條真實 TCP 連線完成以下端到端測試：
 
-```text
-Client 連線
-→ 建立／加入房間
-→ 全員 READY
-→ 進入選角並啟動 10 秒截止時間
-→ 玩家選角並鎖定
-→ 全員完成或選角超時自動分配角色
-→ 進入 Game_start
-```
+~~~text
+Client A／B 連線
+→ A 建立房間
+→ B 加入房間
+→ 兩位玩家 Ready
+→ 進入選角
+→ 兩位玩家選擇並鎖定不同角色
+→ Select_Character_Countdown
+→ Game_Start_Countdown
+→ Game_Start
+→ 玩家 0 正常移動 18 格
+→ 第 19 次移動撞上玩家 1
+→ 廣播碰撞接觸位置與雙方最終位置
+→ 兩位玩家進入 dizzy
+~~~
 
-裸地圖、移動、碰撞、炸彈、死亡、可破壞牆、技能與勝負判定尚未實作。
+本階段只驗證第一次碰撞。暈眩恢復、暈眩後操作及多重碰撞不在本次範圍。
 
 ## 2. 模組進度
 
-| 模組 | 已完成 | 尚未完成／延後 |
+| 模組 | 已完成／已驗證 | 尚未完成或限制 |
 |---|---|---|
-| Network | TCP listening socket、最多四個 Client、`poll()`、接收資料累積、依換行交給 Server、斷線處理；已移除測試 echo | 過長訊息處理、非阻塞輸出佇列 |
-| Protocol | 解析 `ROOM_CREATE`、`ROOM_JOIN`、`ROOM_LEAVE`、`READY`、`SELECT`；編碼 `OK`、`ERROR`、`ROOM_MEMBERS`、`PLAYER_READY`、`PLAYER_SELECTED`、`STATE_CHANGE_TO` | 移動、炸彈、死亡、技能與完整遊戲事件格式 |
-| Server | Client session、指令分派、房間操作、錯誤回覆、事件廣播、斷線離房、每輪 timeout 檢查 | 遊戲邏輯分派、遊戲結束與重新開始流程、傳送失敗後完整清理 |
-| Room | Player 資料、建房／加房／離房、房主轉移、ready、選角、鎖定、全員完成判斷、階段切換、選角截止時間、自動分配未使用角色 | Game state 資料、結束與 reset 規則、多房間配置 |
-| Game／Map／Movement／Bomb／Skill | 已建立檔案與模組責任 | 實際邏輯 |
-| Test | 已有 Protocol 與 Room 基礎測試檔案 | 需依最新無 room ID 的廣播格式更新 Protocol 測試；仍需補 timeout 與完整 TCP 流程測試 |
+| Network | TCP listening socket、最多四個 Client、poll()、每位 Client 獨立接收 buffer、拆分多行、斷線偵測 | 過長訊息策略、非阻塞輸出佇列、遊戲中斷線的完整 Room 清理 |
+| Protocol | ROOM_CREATE、ROOM_JOIN、ROOM_LEAVE、READY、SELECT、MOVE 解析；OK、ERROR、房間、狀態、移動與碰撞編碼 | 炸彈、技能、死亡、Game End 的完整訊息 |
+| Server | Session、房間指令分派、狀態廣播、MOVE 分派、正常移動與碰撞廣播 | PUT_BOMB、SKILL、DEAD 分派；遊戲結束與重開 |
+| Room | 最多四人、穩定 member ID、加入／離開、Ready、選角、六階段狀態機、timeout、持有一份 Game | 目前僅一間房；遊戲中離房／斷線策略；下一局 reset |
+| Game | 初始化有效玩家、四角出生、玩家狀態驗證、MOVE 分派 | 暈眩期限與恢復、死亡、勝負判定、Game End |
+| Map | 載入 20×20 arena、road／wall／weakwall、邊界與可移動查詢；編譯時建立絕對 MAP_PATH | 開檔與格式錯誤處理、多地圖、可破壞牆實際更新 |
+| Movement | 四方向格子移動、牆與邊界阻擋、首次玩家碰撞、擊退、雙方 dizzy | 被撞方向存在第三位玩家時的規則、炸彈阻擋、狀態恢復、同時移動 |
+| Bomb／Skill | 型別與模組骨架 | 實際遊戲邏輯 |
+| Test | Game 移動單元測試、地圖測試、兩 Client TCP 端到端測試 | 暈眩恢復、多重碰撞、斷線、炸彈、技能、勝負測試 |
 
-## 3. 房間與玩家資料
+## 3. Room 與 member ID
 
-目前一個 Room 最多四位玩家，Server 設定 `Max_room = 1`。
+目前 Max_room = 1，每房最多四人。
 
-每位 Room Player 保存：
+Room 的 Player 保存：
 
-- `client_fd`
-- `ready`
-- `character_id`
-- `locked`
+- client_fd
+- member_id
+- ready
+- character_id
+- locked
 
-初始值：
+member ID 範圍為 0 到 3。Room 陣列在玩家離開等待區時會壓縮，但整個 Player 結構一起移動，因此仍在房內的玩家 member ID 不會改變。
 
-```text
-ready = 0
-character_id = -1
-locked = 0
-```
+game_movement() 目前先用 fd 找到 Room 陣列位置，再取得保存的 member ID，最後操作 game.player[member_id]。因此 Game 不再把 Room 陣列位置誤當成玩家 ID。
 
-Room 目前保存房主 fd、成員數量、房間狀態、timeout 是否啟用與單調時鐘截止時間。
+## 4. 房間階段
 
-## 4. Lobby 功能
+| 值 | 狀態 | 行為 |
+|---:|---|---|
+| 0 | Wait_For_Join | 加入、離開與 Ready。 |
+| 1 | Select_Character | 選角；約 10 秒後為未鎖定玩家自動選角。 |
+| 2 | Select_Character_Countdown | 選角完成後約 2 秒過場。 |
+| 3 | Game_Start_Countdown | 約 3 秒遊戲開始倒數，並初始化 Game。 |
+| 4 | Game_Start | 接受遊戲操作，目前已接上 MOVE。 |
+| 5 | Game_End | 預留的遊戲結束狀態。 |
 
-### 建立、加入與離開
+至少兩位玩家且全員 Ready 才會從等待區進入選角。Client 的本地倒數只負責畫面，是否合法仍由 Server 狀態決定。
 
-- 建房者成為第一位成員及房主。
-- 同一 fd 不能重複加入。
-- 只有 `Wait_for_join` 階段允許加入。
-- 房間最多四人。
-- 玩家離開後，其完整 Player 資料會從陣列移除並壓縮。
-- 房主離開時轉交給目前第一位成員。
-- 最後一人離開時釋放房間。
-- 成員改變後 Server 廣播 `ROOM_MEMBERS`。
+## 5. 地圖與遊戲初始化
 
-### READY
+目前地圖檔為根目錄 maps/arena.txt：
 
-- 只有房內玩家能執行。
-- 只允許在 `Wait_for_join` 階段執行。
-- 重複 READY 回傳錯誤。
-- READY 成功後廣播 `PLAYER_READY`。
-- `player_ready()` 會檢查全部玩家的 ready 狀態。
-- 全員 ready 時回傳 `ROOM_ALL_READY`，Server 呼叫 `room_change_state()` 進入選角並廣播 `STATE_CHANGE_TO 1`。
+- 尺寸 20×20。
+- 0 為 road。
+- 1 為 wall。
+- 2 為 weakwall。
+- Map 以 map[x][y] 存取。
+- x、y 合法範圍為 0 到 19。
 
-目前沒有最低開始人數限制，因此單人房按 READY 也會進入選角。
+Makefile 以自身所在位置計算專案目錄，並透過 MAP_PATH 巨集把地圖絕對路徑編入 Server。因此編譯後可從其他工作目錄啟動並載入地圖；搬移專案後需要重新編譯。
 
-## 5. 選角功能
+目前玩家出生位置位於地圖四角。Game 初始化會將未參與的 player slot 設為 not_exist，並重設炸彈使用狀態。
 
-- 只有房內玩家能執行。
-- 只允許在 `Select_Charater` 階段執行。
-- 角色 ID 範圍為 0 到 3。
-- 角色不能與其他玩家重複。
-- SELECT 成功後立即設定 `locked = 1`。
-- 已鎖定玩家不能再次選角。
-- 選角成功後廣播 `PLAYER_SELECTED`。
-- `select_character()` 會檢查所有玩家是否 locked。
-- 全員完成時回傳 `ROOM_ALL_SELECT`，Server 進入 `Game_start` 並廣播 `STATE_CHANGE_TO 2`。
+## 6. MOVE 與碰撞
 
-## 6. 選角 timeout
+Client 傳送：
 
-全員 ready 進入選角時，Room 使用 `CLOCK_MONOTONIC` 建立十秒後的絕對截止時間。
+~~~text
+MOVE <direction>
+~~~
 
-Server 每次 `network_poll()` 返回後檢查所有房間：
+方向為上 0、下 1、左 2、右 3。Client 不傳座標，Server 根據目前位置及地圖決定結果。
 
-1. 尚未到期時不處理。
-2. 到期後取得房內所有 fd。
-3. 已鎖定玩家維持原角色。
-4. 未鎖定玩家由 `random_charactor()` 分配尚未使用的角色並設為 locked。
-5. 每位自動選角玩家都會收到 `PLAYER_SELECTED` 廣播。
-6. 任一自動選角發生非預期錯誤時，本輪不進入遊戲，下一輪重新嘗試。
-7. 全部處理成功後進入 `Game_start`，關閉選角 timer，廣播 `STATE_CHANGE_TO 2`。
+正常移動：
 
-亂數種子在 `main()` 啟動時設定一次。
+~~~text
+OK MOVE
+PLAYER <member_id> MOVE_TO <x> <y>
+~~~
 
-## 7. Server 廣播事件
+首次碰撞：
 
-`broadcast_room_event()` 目前支援：
+~~~text
+OK MOVE
+PLAYER <mover_id> MOVE_TO <collision_x> <collision_y>
+PLAYER <mover_id> HIT_AND_MOVE_TO <mover_final_x> <mover_final_y>
+PLAYER <other_id> HIT_AND_MOVE_TO <other_final_x> <other_final_y>
+~~~
 
-| 事件類型 | 訊息 | 觸發時機 |
-|---|---|---|
-| `ROOM_BROADCAST_MEMBERS` | `ROOM_MEMBERS` | 建房、加入、離開、斷線 |
-| `ROOM_BROADCAST_READY` | `PLAYER_READY` | 玩家 READY 成功 |
-| `ROOM_BROADCAST_SELECTED` | `PLAYER_SELECTED` | 主動選角或 timeout 自動選角 |
-| `ROOM_BROADCAST_STATE_CHANGE` | `STATE_CHANGE_TO` | 進入選角或進入遊戲 |
+第一則 MOVE_TO 用於 Client 播放移動到接觸點的動畫；兩則 HIT_AND_MOVE_TO 是雙方最後的權威位置。碰撞後兩位玩家狀態都設為 dizzy。
 
-成員廣播使用 room ID；ready、選角與狀態事件只發給該房間成員，因此不包含 room ID。
+## 7. 測試狀態
 
-## 8. 目前限制
+以下命令已通過：
 
-- 目前只支援一間房、每房最多四人。
-- `member_id` 暫時使用 Network Client slot，不是永久玩家 ID。
-- Client 只能 ready，尚未支援取消 ready。
-- SELECT 同時代表選擇和鎖定，尚未拆成 SELECT／LOCK。
-- 沒有最低開始人數限制。
-- 遊戲階段目前沒有時間上限，由後續死亡與勝負條件結束。
-- 下一局的 ready／角色／locked reset 規則暫時不處理。
-- 完整 `ROOM_STATE` 尚未實作，目前採用個別事件廣播。
-- 過長 Client 訊息的處理暫時不考慮。
-- 預留的移動、炸彈、死亡與技能 command enum 尚未接上解析及處理。
+~~~bash
+make -C server
+make -C server test-game
+make -C server test-network
+~~~
 
-## 9. 下一階段建議
+test-game 驗證：
 
-依進度表，下一階段進入「裸地圖＋多人移動」：
+- 上、下、左、右正常移動。
+- 稀疏玩家 ID 的碰撞識別。
+- 移動者與被撞者最終位置。
+- 碰撞後雙方狀態與 MoveResult 都是 dizzy。
 
-1. 決定地圖座標、格子大小及出生點格式。
-2. 在 Game 中建立每位玩家的權威位置與存活狀態。
-3. 決定 `GAME_START` 訊息需要的地圖、角色與出生位置資料。
-4. 定義 Client 的移動輸入訊息。
-5. 實作 Server 移動合法性驗證。
-6. 廣播權威玩家位置。
-7. 補上兩位以上 Client 的 Lobby → 選角 → Game Start 整合測試。
+test-network 會自行啟動 Server 並建立兩條 TCP 連線，驗證：
+
+- ROOM_CREATE／ROOM_JOIN。
+- member ID 與房間成員廣播。
+- READY／SELECT。
+- 狀態 1、2、3、4 的廣播順序。
+- 18 次正常 MOVE。
+- 第 19 次首次碰撞。
+- 兩個 Client 收到相同的權威位置廣播。
+
+完整編譯目前仍有未使用 enum 分支及除錯名稱的警告，但不影響上述流程。既有 make test 的 Room 測試連結依賴尚未更新，因此目前使用獨立的 test-game 與 test-network 驗證新功能。
+
+## 8. 目前已知限制
+
+- 暈眩目前不會自動恢復。
+- 未定義暈眩玩家再次操作及連續／多重碰撞規則。
+- 推撞目的地只檢查地圖，尚未處理第三位玩家或炸彈占用。
+- 尚未限制 Client 的移動輸入頻率。
+- STATE_CHANGE_TO 4 尚未攜帶地圖、角色與出生位置快照。
+- PUT_BOMB、SKILL 雖已能解析，但 Server 尚未分派。
+- DEAD、Game End、勝負判定與重新開始尚未完成。
+- 遊戲中玩家離線時，Room 尚未移除該玩家；目前可能留下失效 fd 並造成傳送錯誤。
+- game_init() 與 map_init() 尚未完整向上傳遞開檔或初始化錯誤。
+- command_name() 尚未列出 MOVE，因此 Server 除錯輸出會顯示 UNKNOWN，但指令仍能正常執行。
+- 目前只支援一間房。
+
+## 9. 下一階段
+
+建議依序進行：
+
+1. 定義並實作 dizzy 截止時間與恢復。
+2. 決定推撞遇到第三位玩家、炸彈或地圖阻擋時的規則。
+3. 增加 GAME_START 初始化快照，讓 Client 取得地圖、角色與出生位置。
+4. 完成遊戲中斷線清理。
+5. 實作炸彈放置、爆炸、牆破壞與廣播。
+6. 實作死亡、勝負判定、Game End 與下一局 reset。

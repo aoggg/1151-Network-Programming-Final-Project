@@ -15,6 +15,13 @@ typedef enum {
     ROOM_BROADCAST_STATE_CHANGE 
 } RoomBroadcastType;
 
+typedef enum {
+    GAME_BROADCAST_MOVE,
+    GAME_BROADCAST_USESKILL,
+    GAME_BROADCAST_BOMBPUT, 
+    GAME_BROADCAST_PLAYER_HIT
+} GameBroadcastType;
+
 static const char *command_name(ProtocolCommandType type)
 {
     switch (type) {
@@ -87,6 +94,46 @@ static void broadcast_room_event(int room_id,
         send_message(fds[i], message, (size_t)length);
 }
 
+static void broadcast_game_event(int room_id,
+                                 GameBroadcastType type,
+                                 int actor_id, int value, int extra_value)
+{
+    int fds[PROTOCOL_MAX_MEMBERS];
+    int member_ids[PROTOCOL_MAX_MEMBERS];
+    char message[BufferSize];
+    int member_count = room_get_clients(room_id, fds);
+    // int actor_id = -1;
+    int length = -1;
+
+    if (member_count < 0)
+        return;
+    for (int i = 0; i < member_count; i++)
+        member_ids[i] = room_get_member_id(room_id, fds[i]);
+    // if (actor_fd >= 0)
+    //     actor_id = room_get_member_id(room_id, actor_fd);
+
+    switch (type) {
+    case GAME_BROADCAST_MOVE:
+        length = protocol_format_player_move(message, sizeof(message),
+                                              actor_id, value, extra_value);
+        break;
+    case GAME_BROADCAST_PLAYER_HIT:
+        length = protocol_format_player_hit(message, sizeof(message),
+                                              actor_id, value, extra_value);
+        break;
+    }
+
+    if (length < 0) {
+        fprintf(stderr, "failed to format game %d broadcast type %d\n",
+                room_id, type);
+        return;
+    }
+
+    for (int i = 0; i < member_count; i++)
+        send_message(fds[i], message, (size_t)length);
+}
+
+
 static void send_error(int fd, const char *request, const char *error_code)
 {
     char message[BufferSize];
@@ -148,6 +195,22 @@ static const char *room_error(int result, const char *request)
     }
 }
 
+static const char *game_error(int result)
+{
+    switch (result) {
+    case Game_ERROR_NO_MORE_BOMB: return "NO_MORE_BOMB";
+    case Game_ERROR_NO_PLAYER: return "NO_PLAYER";
+    case Game_ERROR_MAP_CREATE_ERROR: return "MAP_CREATE_ERROR";
+    case Game_ERROR_INVAILD_PLAYER: return "INVAILD_PLAYER";
+    case Game_ERROR_INVAILD_STATE: return "INVAILD_STATE";
+    case Game_ERROR_INVAILD_MOVE: return "INVAILD_MOVE";
+    case Game_ERROR_HIT: return "HIT";
+    default: return "Game_ERROR";
+    }
+
+}
+
+// if new protocal come here
 static void handle_command(ClientSession *sessions, int client_id,
                            const ProtocolCommand *command)
 {
@@ -250,7 +313,33 @@ static void handle_command(ClientSession *sessions, int client_id,
         
         return;
     case PROTOCOL_COMMAND_MOVE:
+        if (!require_room_membership(session, "MOVE", 1))
+            return;
+        MoveResult res;
+        res.mover_id = session->fd;
+        result = game_movement(session->room_id, session->fd, "MOVE", command->direction, &res);
+        if (result < 0) {
+            if(result == Game_ERROR_HIT){
+                send_ok(session->fd, "MOVE", 0, 0);
+                broadcast_game_event(session->room_id,
+                            GAME_BROADCAST_MOVE, res.mover_id, res.temp_pos.x, res.temp_pos.y);
+                broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+                broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id, res.other_pos.x, res.other_pos.y);
+                return;
+            }
+            else{
+                if(result < -30)
+                    send_error(session->fd, "MOVE", game_error(result));
+                else 
+                    send_error(session->fd, "MOVE", room_error(result, "MOVE"));
+                return;
+            }
+        }
         
+        send_ok(session->fd, "MOVE", 0, 0);
+        broadcast_game_event(session->room_id,
+                            GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+    
     }
 }
 

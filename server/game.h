@@ -9,3 +9,20 @@
  * 4. 判斷剩一人生還的勝利與零人生還的平手，回報 room。
  * 5. 清理並重設本局資料；不重建既有網路連線，不直接操作 socket。
  */
+
+#ifndef GAME_H
+#define GAME_H
+
+#include "unp.h"
+#include "game_types.h"
+#include "movement.h"
+#include "map.h"
+
+int game_init(Game *game, int player_cnt, int *playerid);
+
+int player_move(Game *game, direction dir, int player_id, MoveResult *res);
+
+int bomb_put(Game *game, int player_id);
+
+int skill_use(Game *game, int player_id);
+#endif

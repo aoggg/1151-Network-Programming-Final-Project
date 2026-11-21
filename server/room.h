@@ -79,4 +79,7 @@ int player_ready(int roomid, int connfd);
 int select_character(int roomid, int connfd, int ch_id);
 
 int random_charactor(int roomid, int connfd);
+
+int game_movement(int roomid, int connfd, char *command, int args, MoveResult *res);
+
 #endif
