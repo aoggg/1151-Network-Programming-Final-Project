@@ -1,0 +1,77 @@
+#include "player_card.hpp"
+#include "ui_color.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace {
+constexpr float letterSpacing = 2;
+void Center(const Font& font, const char* text, Rectangle bounds, float size, Color color,
+            Vector2 opticalOffset = {0, 0}) {
+    const Vector2 measured = MeasureTextEx(font, text, size, letterSpacing);
+    DrawTextEx(font, text,
+               {std::round(bounds.x + (bounds.width - measured.x) / 2 + opticalOffset.x),
+                std::round(bounds.y + (bounds.height - measured.y) / 2 + opticalOffset.y)},
+               size, letterSpacing, color);
+}
+}
+
+PlayerCard::PlayerCard(const Texture2D& texture, const Font& font)
+    : texture_(texture), font_(font) {}
+
+void PlayerCard::Draw(Vector2 position, int slot, const LobbyPlayer& player) const {
+    const float x = std::round(position.x);
+    const float y = std::round(position.y);
+    const Rectangle bounds = {x, y, Width, Height};
+    // Measured from player_card.png: fill bounds x=5..20, y=4..19.
+    constexpr float spriteScale = 3;
+    const Rectangle numberBounds = {
+        x + 5 * spriteScale, y + 4 * spriteScale,
+        16 * spriteScale, 16 * spriteScale
+    };
+    if (texture_.id != 0) {
+        DrawTexturePro(texture_, {0, 0, 200, 24}, bounds, {0, 0}, 0, WHITE);
+    } else {
+        // Explicit temporary pixel frame, never presented as the supplied sprite.
+        DrawRectangleRec(bounds, UIColors::Text);
+        DrawRectangleRec({x + 3, y + 3, Width - 6, Height - 6}, UIColors::Panel);
+        DrawRectangleRec(numberBounds, UIColors::Empty);
+    }
+
+    char number[3];
+    std::snprintf(number, sizeof(number), "%02d", slot + 1);
+    // Fusion Pixel digits have trailing advance space and asymmetric vertical
+    // whitespace. Correct their visible center after measuring the 32px text.
+    Center(font_, number, numberBounds, 32, UIColors::Text, {2, -1});
+
+    const Rectangle nameBounds = {x + 84, y + 20, 252, 32};
+    if (player.occupied) {
+        constexpr float badgeWidth = 60;
+        constexpr float badgeGap = 12;
+        // Reserve room for YOU even when a server-provided name is long.
+        const float nameWidth = player.isLocal
+            ? nameBounds.width - badgeWidth - badgeGap : nameBounds.width;
+        BeginScissorMode(static_cast<int>(nameBounds.x), static_cast<int>(y + 6),
+                         static_cast<int>(nameWidth), 60);
+        DrawTextEx(font_, player.name.c_str(), {nameBounds.x, nameBounds.y},
+                   32, letterSpacing, UIColors::Text);
+        EndScissorMode();
+        if (player.isLocal) {
+            const float textWidth = MeasureTextEx(font_, player.name.c_str(), 32, letterSpacing).x;
+            const Rectangle badge = {
+                std::round(nameBounds.x + std::min(textWidth, nameWidth) + badgeGap),
+                y + 21, badgeWidth, 30
+            };
+            DrawRectangleRec(badge, UIColors::LocalPlayer);
+            Center(font_, "YOU", badge, 16, UIColors::Text);
+        }
+    } else {
+        DrawTextEx(font_, "WAITING FOR PLAYER...", {nameBounds.x, y + 28}, 16, 1, UIColors::WaitingText);
+    }
+
+    const char* status = !player.occupied ? "EMPTY" : player.ready ? "READY" : "NOT READY";
+    const Color statusColor = !player.occupied ? UIColors::Empty : player.ready ? UIColors::Ready : UIColors::NotReady;
+    const Rectangle statusBounds = {x + 360, y + 18, 216, 36};
+    DrawRectangleRec(statusBounds, statusColor);
+    Center(font_, status, statusBounds, 16, UIColors::Text);
+}
