@@ -6,3 +6,6 @@
 /server/test_protocol
 /server/test_room
 .DS_Store
+# Client and CMake build artifacts
+/build/
+/client/main

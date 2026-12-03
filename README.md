@@ -33,28 +33,33 @@ cmake --build build --target gui_preview
 
 預覽程式會從 `client/assets/` 載入素材，請從專案根目錄啟動。修改程式後可直接重新執行編譯和啟動指令。
 
-目前 `gui_preview` 專門展示 Character Selection，啟動後直接進入選角畫面。既有主選單、Lobby、Button、InputBox 元件及 `gui_client` 入口仍保留。
+目前 `gui_preview` 專門展示地圖，直接讀取 `maps/arena.txt`。`0` 畫地板、`1` 畫不可破壞牆 `wall.png`、`2` 畫箱子 `box.png`；不連線、不模擬碰撞或破壞。現有地圖為 20 × 20，以 2 倍顯示，每格 32 × 32，置中於 960 × 720 視窗。四個角色以地圖相同的 2 倍比例靜態顯示於空地，完整保留 24 × 24 透明影格、腳底對齊地板；位置僅供展示，不代表 Server 出生點。
+
+地板使用 `client/assets/floorA.png` 為主，約 15% 穿插 `floorB.png`，以座標產生固定分布，不會每幀隨機變化，也不影響地圖格子種類。四種素材均為 16 × 16，使用 point filter 及整數倍縮放。
+
+擷取地圖實際繪製結果：
+
+```sh
+./build/gui_preview --screenshot /tmp/np-map-preview.png
+```
+
+### 保留的選角元件
+
+主選單、Lobby、Character Selection 及 `gui_client` 入口仍保留；以下是選角元件的操作與串接說明，目前不由地圖 Preview 啟動。
 
 - 點擊角色卡片：切換黃色切角外框標示的 Preview，技能說明跟著更新，不會新增 YOU 或確認外框。Hover 不改變選擇。
-- 點擊 `CONFIRM`：Preview 模擬 Server 回覆後，才顯示黃色切角外框及 YOU，移除 Preview 外框並鎖定卡片切換；按鈕改為磚紅色 `CANCEL`。取消的模擬回覆會清除自己的確認結果，恢復外框及預覽功能。
-- 標籤統一 54 × 24 並置中；同角色兩人並排，三／四人分兩列。進度依 occupied 玩家計算分母、確認人數與等待名單，沒有四人清單的重複顯示。全員確認只顯示等待 Server，Preview 不自行進入遊戲。
-- 每位玩家最多確認一個角色，每個角色最多一人。已占用角色仍可預覽技能，但 Confirm 會變暗且停用；其他玩家取消的狀態快照抵達後即可重新確認。Mock 回覆也會再次檢查占用和既有確認狀態，拒絕重複角色及未取消就直接換角。
-- 初始 Mock：P1 YOU 與 P4 為 CHOOSING，P2 已選 HONEY，P3 已選 MIST。重新啟動可重設。
+- 點擊 `CONFIRM`：外部確認回覆更新狀態後，才顯示黃色切角外框及 YOU，移除 Preview 外框並鎖定卡片切換；按鈕改為磚紅色 `CANCEL`。取消成功回覆會清除自己的確認結果，恢復外框及預覽功能。
+- 標籤統一 54 × 24 並置中；同角色兩人並排，三／四人分兩列。進度依 occupied 玩家計算分母、確認人數與等待名單，沒有四人清單的重複顯示。全員確認只顯示等待 Server，GUI 不自行進入遊戲。
+- 每位玩家最多確認一個角色，每個角色最多一人。已占用角色仍可預覽技能，但 Confirm 會變暗且停用；其他玩家取消的狀態快照抵達後即可重新確認。正式 Server 仍須再次檢查占用及既有確認狀態。
 - 技能僅顯示名稱、說明和 ACTIVE / PRESS Q 或 PASSIVE，不實作技能效果、時間或冷卻。
 
 ### 選角倒數
 
-Preview 進入新選角階段時呼叫 `StartCountdown(10.0)`。畫面依 `GetTime()` 的 elapsed time 計算截止時間差，以向上取整顯示 `00:10` 到 `00:00`，不按影格累減。Confirm／Cancel 及 `SetState()` 都不重設倒數；重新開始新階段時才明確呼叫 `StartCountdown()`。
+選角元件測試時可在新階段起點呼叫 `StartCountdown(10.0)`，目前地圖 Preview 不啟用選角倒數。畫面依 `GetTime()` 的 elapsed time 計算截止時間差，以向上取整顯示 `00:10` 到 `00:00`，不按影格累減。Confirm／Cancel 及 `SetState()` 都不重設倒數；重新開始新階段時才明確呼叫 `StartCountdown()`。
 
 卡片上方左側是操作提示，右側是倒數。剩餘 4 秒以上為 `#33434A`，3～1 秒為 `#C8A957`，0 秒為 `#B85E5B` 並顯示 `TIME'S UP`。到期後 Confirm／Cancel 停用，不會替未確認玩家選角色、清除確認結果或自行進入遊戲；未確認玩家仍可查看技能介紹。
 
 正式版的倒數預設未啟用，未取得 Server 時間時顯示 `TIME LEFT --:--`。網路層未修改。未來外層控制器需取得選角階段識別／開始及結束事件、剩餘秒數（含計算時間基準）或 Server 統一截止時間，並處理傳輸延遲與時鐘差。以 Server 校準後的本地 `GetTime()` 截止時間呼叫 `SetCountdownDeadline()`，不要直接混用 Server 時鐘或 Unix timestamp。Server 應負責最終的逾時判定、請求成功／拒絕、未選玩家處理結果及階段切換；定期玩家快照不能重新開始倒數。
-
-擷取實際繪製結果後結束（路徑請使用 `.png`）：
-
-```sh
-./build/gui_preview --screenshot /tmp/np-character-selection.png
-```
 
 ### 選角素材
 
@@ -70,7 +75,7 @@ Preview 進入新選角階段時呼叫 `StartCountdown(10.0)`。畫面依 `GetTi
 
 `client/ui/include/character_selection.hpp` 定義四個固定玩家座位、自己座位及各自的可選 confirmed 角色。每位玩家以單一 optional 角色記錄確認結果；`CanConfirm()` 依最新快照檢查角色占用，Mock 回覆另行驗證每個角色最多一人。
 
-`CharacterSelection` 的本地 Preview 和外部 `CharacterSelectionState` 分開。`Update()` 回傳 `ConfirmRequested`（含角色）或 `CancelRequested` 意圖；確認結果只由 `SetState()` 更新。外部快照若已確認自己，會同步技能預覽並鎖定其他卡片。`selectionOpen=false` 可在 Server 結束選角時停止互動。`client/ui/preview.cpp` 的 `MakeMockSelection()` 與 `ApplyMockSelectionRequest()` 是目前所有 Mock 邏輯；後者會拒絕已占用角色、未取消直接改選、無效身分及選角已結束的請求。
+`CharacterSelection` 的本地 Preview 和外部 `CharacterSelectionState` 分開。`Update()` 回傳 `ConfirmRequested`（含角色）或 `CancelRequested` 意圖；確認結果只由 `SetState()` 更新。外部快照若已確認自己，會同步技能預覽並鎖定其他卡片。`selectionOpen=false` 可在 Server 結束選角時停止互動。地圖 Preview 不再包含選角 Mock；正式選角資料仍由 `gui_client` 的 Server 回覆更新。
 
 正式串接由外層明確對應 Server 角色 ID，再處理操作意圖。成功的成員選角／取消結果及加入離開事件都轉為完整快照後呼叫 `SetState()`，拒絕或逾時不能先改 UI 確認結果；收到選角結束事件後停止操作，由 Server 階段切換決定是否進遊戲。
 
