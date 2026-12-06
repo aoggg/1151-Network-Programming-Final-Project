@@ -273,12 +273,13 @@ STATE_CHANGE_TO <state>\n
 → 全員 SELECT 或選角逾時
 → STATE_CHANGE_TO 2
 → STATE_CHANGE_TO 3
+→ 每位玩家一則 PLAYER <member_id> MOVE_TO <x> <y>（初始位置，見 3.6）
 → STATE_CHANGE_TO 4
 ~~~
 
 Client 可以自行顯示每秒倒數，但必須等待 Server 的下一個 STATE_CHANGE_TO 才能正式切換階段。
 
-目前 STATE_CHANGE_TO 4 不攜帶地圖與出生位置快照，Client 端仍需和 Server 使用相同地圖與初始化約定。
+進入 Game_Start_Countdown 時，Server 會在 STATE_CHANGE_TO 3 之後廣播每位玩家的初始位置（見 3.6）。地圖仍不會傳送，Client 端需和 Server 使用相同的地圖檔。
 
 ### 3.6 正常移動
 
@@ -287,6 +288,25 @@ PLAYER <member_id> MOVE_TO <x> <y>\n
 ~~~
 
 這是 Server 保存並廣播的權威位置。
+
+同一則訊息也用來告知初始位置：房間進入 Game_Start_Countdown 時，Server 在 STATE_CHANGE_TO 3 之後，向房內所有 Client 為每位玩家各送一則 MOVE_TO，其座標即為出生點。這些訊息不是玩家的移動操作，Client 應直接把角色放在該位置，不要播放移動動畫。
+
+出生點依成員在房內的順序（不是 member ID）分配：
+
+| 房內順序 | 出生點 (x, y) |
+|---:|---|
+| 第 1 位 | (0, 0) |
+| 第 2 位 | (19, 0) |
+| 第 3 位 | (0, 19) |
+| 第 4 位 | (19, 19) |
+
+範例：房內有 member 0 與 member 2（member 1 已離開）：
+
+~~~text
+STATE_CHANGE_TO 3\n
+PLAYER 0 MOVE_TO 0 0\n
+PLAYER 2 MOVE_TO 19 0\n
+~~~
 
 ### 3.7 玩家碰撞
 
@@ -361,5 +381,6 @@ ERROR COMMAND <parse_error>\n
 - 廣播也會傳給事件發起者。
 - Client 應以 member ID 管理房內角色，不應使用成員清單的位置當作 ID。
 - 正常 MOVE 以 MOVE_TO 座標為準。
+- STATE_CHANGE_TO 3 之後、STATE_CHANGE_TO 4 之前收到的 MOVE_TO 是初始位置，應直接放置角色。
 - 碰撞時應完整處理 MOVE_TO 與其後所有連續的 HIT_AND_MOVE_TO（共 3 到 5 則），再以 HIT_AND_MOVE_TO 保存每位玩家的最終位置。
 - 收到 HIT_AND_MOVE_TO 的玩家進入暈眩，直到收到該玩家的 DIZZY_RECOVER 為止。
