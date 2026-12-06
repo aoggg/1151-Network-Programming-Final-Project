@@ -58,7 +58,7 @@ typedef struct xy{
 
 typedef struct gameplayer{
     XY pos;
-    struct timespec skill_timeout;
+    struct timespec skill_timeout, dizzy_timeout;
     int bomb_used, id;
     direction look;
     PlayerState state;

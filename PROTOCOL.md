@@ -50,6 +50,14 @@ ROOM_JOIN <room_id>\n
 OK ROOM_JOIN <room_id> <member_id>\n
 ~~~
 
+接著房內所有成員會收到最新的 ROOM_MEMBERS 快照（見 3.2）。之後 Server 只對新加入的玩家補送房內已經 Ready 的成員，每位一則：
+
+~~~text
+PLAYER_READY <member_id> 1\n
+~~~
+
+尚未 Ready 的成員不會補送；原本就在房內的成員不會收到這些補送訊息。
+
 可能的錯誤：
 
 ~~~text
@@ -185,6 +193,11 @@ ERROR MOVE INVAILD_MOVE\n
 
 目前實作中的 INVAILD_* 拼字即為線上實際傳送內容，Client 應先依此處理。
 
+| 錯誤碼 | 情況 |
+|---|---|
+| INVAILD_STATE | 玩家處於暈眩（dizzy）或已死亡。 |
+| INVAILD_MOVE | 目標格超出地圖（0 到 19 以外）或不是空地。 |
+
 ## 3. Server 主動訊息
 
 ### 3.1 操作成功與失敗
@@ -226,6 +239,8 @@ PLAYER_READY <member_id> <ready>\n
 ~~~
 
 目前 Ready 成功時 ready 為 1。
+
+除了 READY 成功時的廣播，新玩家加入房間時也會單獨收到其他已 Ready 成員的 PLAYER_READY（見 2.2），Client 應以同一套邏輯處理。
 
 ### 3.4 玩家選角
 
@@ -286,12 +301,44 @@ OK MOVE\n
 ~~~text
 PLAYER <mover_id> MOVE_TO <collision_x> <collision_y>\n
 PLAYER <mover_id> HIT_AND_MOVE_TO <mover_final_x> <mover_final_y>\n
-PLAYER <other_id> HIT_AND_MOVE_TO <other_final_x> <other_final_y>\n
+PLAYER <other_id_1> HIT_AND_MOVE_TO <other_1_final_x> <other_1_final_y>\n
+[PLAYER <other_id_2> HIT_AND_MOVE_TO <other_2_final_x> <other_2_final_y>\n]
+[PLAYER <other_id_3> HIT_AND_MOVE_TO <other_3_final_x> <other_3_final_y>\n]
 ~~~
 
-第一則 MOVE_TO 是碰撞動畫的接觸位置；後兩則 HIT_AND_MOVE_TO 是 Server 保存的最終位置。Client 應依序播放移動、碰撞和擊退動畫，並以前述最終位置更新權威狀態。
+- 第一則 MOVE_TO 是碰撞動畫的接觸位置，也就是撞人者原本要前往的格子；它不是撞人者的最終位置。
+- 第二則起的 HIT_AND_MOVE_TO 是 Server 保存的最終位置：先是撞人者，接著依連鎖順序列出每位被撞的玩家。被撞玩家的數量為 1 到 3 人，所以碰撞廣播共 3 到 5 則。
+- Client 應依序播放移動、碰撞和擊退動畫，並以 HIT_AND_MOVE_TO 的位置更新權威狀態。
 
-目前首次碰撞後，兩位玩家都會進入 dizzy。暈眩恢復及多重碰撞尚未納入目前協定流程。
+碰撞規則：
+
+1. 撞人者退回移動前的格子。
+2. 被撞者朝撞人者的移動方向被推一格。
+3. 若被推的目標格上有其他玩家，該玩家也會被同方向推一格（連鎖）；前一位被撞者停在被推到的格子上。
+4. 若連鎖中最後一位被撞者的目標格是牆或超出地圖，整條連鎖上的被撞者都不移動，維持原位。
+5. 碰撞後，撞人者與所有被撞者都進入 dizzy，約 1 秒後恢復（見 3.8）。被撞者若原本已在 dizzy，暈眩期限不會重新計算。
+6. 已死亡的玩家不參與碰撞，可直接穿過。
+
+範例：A（member 0）在 (16,0) 向右撞到 B（member 1）在 (17,0)，B 右方為空地：
+
+~~~text
+OK MOVE\n
+PLAYER 0 MOVE_TO 17 0\n
+PLAYER 0 HIT_AND_MOVE_TO 16 0\n
+PLAYER 1 HIT_AND_MOVE_TO 18 0\n
+~~~
+
+### 3.8 暈眩恢復
+
+~~~text
+PLAYER <member_id> DIZZY_RECOVER\n
+~~~
+
+玩家的暈眩期限到期時，Server 將其狀態恢復為正常，並向房內所有 Client 廣播此訊息。每次暈眩只會送出一則。
+
+- 暈眩期間該玩家的 MOVE 會回覆 ERROR MOVE INVAILD_STATE。
+- 收到 DIZZY_RECOVER 後，該玩家才可以再次移動。
+- 同一次碰撞中的多位玩家通常會在同一輪一起恢復，訊息順序不保證。
 
 ## 4. 指令解析錯誤
 
@@ -314,4 +361,5 @@ ERROR COMMAND <parse_error>\n
 - 廣播也會傳給事件發起者。
 - Client 應以 member ID 管理房內角色，不應使用成員清單的位置當作 ID。
 - 正常 MOVE 以 MOVE_TO 座標為準。
-- 碰撞時應完整處理三則連續廣播，再以兩則 HIT_AND_MOVE_TO 保存最終位置。
+- 碰撞時應完整處理 MOVE_TO 與其後所有連續的 HIT_AND_MOVE_TO（共 3 到 5 則），再以 HIT_AND_MOVE_TO 保存每位玩家的最終位置。
+- 收到 HIT_AND_MOVE_TO 的玩家進入暈眩，直到收到該玩家的 DIZZY_RECOVER 為止。

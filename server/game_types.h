@@ -30,14 +30,14 @@ typedef enum {
 
 typedef struct {
     int mover_id;
-    XY mover_pos, temp_pos;
+    XY mover_pos, temp_pos, direction_pos;
 
     int collided;
-    int other_id;
-    XY other_pos;
+    int affect_num;
+    int other_id[ROOM_MAX_PLAYERS - 1];
+    XY other_pos[ROOM_MAX_PLAYERS - 1];
 
     PlayerState mover_state;
-    PlayerState other_state;
 } MoveResult;
 
 typedef struct game
@@ -49,5 +49,8 @@ typedef struct game
     int map_length;
 }Game;
 
+typedef struct{
+    int is_dizzy_recover, dizzy_recover_arr[ROOM_MAX_PLAYERS];
+}GameTimeoutResult;
 
 #endif

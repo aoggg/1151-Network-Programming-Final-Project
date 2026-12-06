@@ -22,7 +22,7 @@ int map_init(Game *game, int map_id);
 
 int map_wall_destory(Game *game, XY pos);
 
-int vaild_move(Game *game, XY pos);
+int vaild_move(Game *game, XY pos, direction dir);
 
 
 

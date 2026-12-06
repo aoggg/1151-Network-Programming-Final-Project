@@ -20,53 +20,80 @@ static int pos_equal(XY a, XY b){
 }
 
 int move(Game *game, direction dir, MoveResult *res){
-    res->temp_pos = game->player[res->mover_id].pos;
-    if(dir == up) res->temp_pos.y -= 1;
-    else if(dir == down) res->temp_pos.y += 1;
-    else if(dir == left) res->temp_pos.x -= 1;
-    else if(dir == right) res->temp_pos.x += 1;
-    if(vaild_move(game, res->temp_pos) == 0){
+    res->direction_pos = game->player[res->mover_id].pos;
+    res->affect_num = 0;
+    if(vaild_move(game, res->direction_pos, dir) == 0){
         return Game_ERROR_INVAILD_MOVE;
     }
+    if(dir == up){
+        res->direction_pos.y -= 1;
+    }
+    else if(dir == down){
+        res->direction_pos.y += 1;
+    }
+    else if(dir == left){
+        res->direction_pos.x -= 1;
+    }
+    else if(dir == right){
+        res->direction_pos.x += 1;
+    }
 
-    if(hit_test(game, res, res->temp_pos) == 1){
-        res->mover_pos = game->player[res->mover_id].pos;
-        res->mover_state = dizzy;
+    game->player[res->mover_id].look = dir;
+    res->temp_pos = res->direction_pos;
+    while(hit_test(game, res, res->temp_pos) == 1){
+        if(res->affect_num == 0){
+            res->mover_pos = game->player[res->mover_id].pos;
+            res->mover_state = dizzy;
+        }
 
-        XY affect_pos = game->player[res->other_id].pos;
-        if(dir == up) affect_pos.y -= 1;
-        else if(dir == down) affect_pos.y += 1;
-        else if(dir == left) affect_pos.x -= 1;
-        else if(dir == right) affect_pos.x += 1;
-        if(vaild_move(game, affect_pos))
-            res->other_pos = affect_pos;
-        else res->other_pos = game->player[res->other_id].pos;
+        XY affect_pos = game->player[res->other_id[res->affect_num]].pos;
 
+
+        if(vaild_move(game, affect_pos, dir)){
+            if(dir == up) affect_pos.y -= 1;
+            else if(dir == down) affect_pos.y += 1;
+            else if(dir == left) affect_pos.x -= 1;
+            else if(dir == right) affect_pos.x += 1;
+            res->other_pos[res->affect_num] = affect_pos;
+        }
+        else{
+            for(int i = 0; i <= res->affect_num; i++)
+                res->other_pos[i] = game->player[res->other_id[i]].pos;
+        }
+        
+        res->temp_pos = res->other_pos[res->affect_num];
+        res->affect_num += 1;
+    }
+    if(res->affect_num > 0) {
         game->player[res->mover_id].state = dizzy;
-        game->player[res->other_id].state = dizzy;
+        clock_gettime(CLOCK_MONOTONIC, &(game->player[res->mover_id].dizzy_timeout));   
+        game->player[res->mover_id].dizzy_timeout.tv_sec += 1;  
         game->player[res->mover_id].pos = res->mover_pos;
-        game->player[res->other_id].pos = res->other_pos;
-
+        for(int i = 0; i < res->affect_num; i++){
+            if(game->player[res->other_id[i]].state != dizzy){ 
+                clock_gettime(CLOCK_MONOTONIC, &(game->player[res->other_id[i]].dizzy_timeout));          
+                game->player[res->other_id[i]].state = dizzy;
+                game->player[res->other_id[i]].dizzy_timeout.tv_sec += 1;
+            }
+            game->player[res->other_id[i]].pos = res->other_pos[i];
+        }
         return Game_ERROR_HIT;
     }
 
-
-    game->player[res->mover_id].look = dir;
-    game->player[res->mover_id].pos = res->temp_pos;
-
-    res->mover_pos = res->temp_pos;
+    game->player[res->mover_id].pos = res->direction_pos;
+    res->mover_pos = res->direction_pos;
     res->mover_state = game->player[res->mover_id].state;
 
     return Game_SUCCESS;
 }
 
 int hit_test(Game *game, MoveResult *res, XY newpos){
+    int id = res->affect_num == 0 ? res->mover_id : res->other_id[res->affect_num - 1];
     for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
-        if(i == res->mover_id || game->player[i].state == not_exist) continue;
+        if(i == id || game->player[i].state == not_exist || game->player[i].state == dead) continue;
         if(pos_equal(newpos, game->player[i].pos)){
             res->collided = 1;
-            res->other_id = i;
-            res->other_state = dizzy;
+            res->other_id[res->affect_num] = i;
             return 1;
         }
     }

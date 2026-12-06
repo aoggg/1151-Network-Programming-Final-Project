@@ -42,9 +42,14 @@ int map_wall_destory(Game *game, XY pos){
     else return 0;
 }
 
-int vaild_move(Game *game, XY pos){
-    if(pos.x >= mapLength || pos.y >= mapLength || pos.x < 0 || pos.y < 0)
-        return 0;
-    if(game->map[pos.x][pos.y] == road) return 1;
-    else return 0;
+int vaild_move(Game *game, XY pos, direction dir){
+    switch (dir) {
+    case up:    pos.y--; break;
+    case down:  pos.y++; break;
+    case left:  pos.x--; break;
+    case right: pos.x++; break;
+    default: return 0;
+    }
+    if(pos.x < 0 || pos.y < 0 || pos.x >= mapLength || pos.y >= mapLength) return 0;
+    return game->map[pos.x][pos.y] == road;
 }

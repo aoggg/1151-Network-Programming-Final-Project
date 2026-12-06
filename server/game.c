@@ -12,6 +12,15 @@
 
 #include "game.h"
 
+static int timespec_reached(const struct timespec *now,
+                            const struct timespec *deadline)
+{
+    if(now->tv_sec != deadline->tv_sec)
+        return now->tv_sec > deadline->tv_sec;
+    return now->tv_nsec >= deadline->tv_nsec;
+}
+
+
 int game_init(Game *game, int player_cnt, int *playerid){
     if(player_cnt <= 0)
         return Game_ERROR_NO_PLAYER;
@@ -73,6 +82,29 @@ int skill_use(Game *game, int player_id){
         return Game_ERROR_INVAILD_STATE;
     
     //use skill
+
+    return Game_SUCCESS;
+}
+
+int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now){
+    for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+        if(game->player[i].state == dizzy){
+            if(timespec_reached(now, &(game->player[i].dizzy_timeout))){
+                res->is_dizzy_recover = 1;
+                res->dizzy_recover_arr[i] = 1;
+                game->player[i].state = normal;
+            }
+        }
+    }
+    return 1;
+}
+
+int game_get_position(Game *game, int player_id, int *posx, int *posy){
+    if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
+    return Game_ERROR_INVAILD_PLAYER;
+    
+    *posx = game->player[player_id].pos.x;
+    *posy = game->player[player_id].pos.y;
 
     return Game_SUCCESS;
 }

@@ -251,3 +251,14 @@ int protocol_format_player_hit(char *output, size_t capacity,
     return finish_format(written, capacity);
 }
 
+int protocol_format_dizzy_recover(char *output, size_t capacity,
+                                int member_id)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "PLAYER %d DIZZY_RECOVER\n",
+                       member_id);
+    return finish_format(written, capacity);
+}

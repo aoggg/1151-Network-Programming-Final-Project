@@ -70,9 +70,11 @@ int room_get_clients(int roomid, int *output_fds);
 
 int room_get_member_id(int roomid, int connfd);
 
+int room_get_player_ready(int roomid, int connfd);
+
 int room_get_state(int roomid);
 
-int room_timeout(int roomid);
+int room_timeout(int roomid, GameTimeoutResult *res);
 
 int player_ready(int roomid, int connfd);
 
@@ -82,4 +84,5 @@ int random_charactor(int roomid, int connfd);
 
 int game_movement(int roomid, int connfd, char *command, int args, MoveResult *res);
 
+int game_init_position(int roomid, int player_id, int *x, int *y);
 #endif

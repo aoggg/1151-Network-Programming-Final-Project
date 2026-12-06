@@ -25,4 +25,9 @@ int player_move(Game *game, direction dir, int player_id, MoveResult *res);
 int bomb_put(Game *game, int player_id);
 
 int skill_use(Game *game, int player_id);
+
+int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now);
+
+int game_get_position(Game *game, int player_id, int *posx, int *posy);
+
 #endif

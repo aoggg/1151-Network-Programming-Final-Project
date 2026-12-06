@@ -8,7 +8,7 @@ MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 PROJECT_DIR := $(abspath $(MAKEFILE_DIR)/..)
 MAP_FILE := $(PROJECT_DIR)/maps/arena.txt
 
-CFLAGS += -DMAP_PATH="$(MAP_FILE)"
+CFLAGS += -DMAP_PATH='"$(MAP_FILE)"'
 
 LIBS = $(UNP_DIR)/libunp.a
 

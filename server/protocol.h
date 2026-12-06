@@ -66,4 +66,6 @@ int protocol_format_player_move(char *output, size_t capacity,
                                 int member_id, int posx, int posy);
 int protocol_format_player_hit(char *output, size_t capacity,
                                 int member_id, int posx, int posy);
+int protocol_format_dizzy_recover(char *output, size_t capacity,
+                                int member_id);
 #endif

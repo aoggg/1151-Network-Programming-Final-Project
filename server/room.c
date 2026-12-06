@@ -242,20 +242,41 @@ int room_get_state(int roomid)
     return state;
 }
 
-int room_timeout(int roomid)
+int room_get_player_ready(int roomid, int connfd){
+    Room *room;
+    int result;
+    int player_index;
+
+    if(connfd < 0) return ROOM_ERROR_INVALID_ARGUMENT;
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+    player_index = find_player_index(room, connfd);
+    if(player_index < 0) return player_index;
+    return room->player[player_index].ready;
+}
+
+int room_timeout(int roomid, GameTimeoutResult *res)
 {
     Room *room;
     struct timespec now;
     int result = get_room(roomid, &room);
 
     if(result < 0) return result;
-    if(!room->timeout_used) return ROOM_TIMEOUT_PENDING;
-    if(clock_gettime(CLOCK_MONOTONIC, &now) < 0)
-        return ROOM_ERROR_CLOCK;
 
-    if(timespec_reached(&now, &room->timeout))
-        return ROOM_TIMEOUT_EXPIRED;
-    return ROOM_TIMEOUT_PENDING;
+    if(room->state != Game_Start){
+        if(!room->timeout_used) return ROOM_TIMEOUT_PENDING;
+        if(clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+            return ROOM_ERROR_CLOCK;
+
+        if(timespec_reached(&now, &room->timeout))
+            return ROOM_TIMEOUT_EXPIRED;
+        return ROOM_TIMEOUT_PENDING;
+    }
+    else{
+        if(clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+            return ROOM_ERROR_CLOCK;
+        return game_timeout(&(room->game), res, &now);
+    }
 }
 
 int select_character(int roomid, int connfd, int ch_id)
@@ -388,4 +409,16 @@ int game_movement(int roomid, int connfd, char *command, int args, MoveResult *r
     }
 
     return ROOM_ERROR_INVALID_ARGUMENT;
+}
+
+int game_init_position(int roomid, int player_id, int *x, int *y){
+    Room *room;
+    int result;
+    
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+    if(room->state != Game_Start_Countdown) return ROOM_ERROR_INVALID_STATE;
+
+    result = game_get_position(&(room->game), player_id, x, y);
+    return result;
 }
