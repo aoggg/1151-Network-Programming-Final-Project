@@ -196,7 +196,42 @@ ERROR MOVE INVAILD_MOVE\n
 | 錯誤碼 | 情況 |
 |---|---|
 | INVAILD_STATE | 玩家處於暈眩（dizzy）或已死亡。 |
-| INVAILD_MOVE | 目標格超出地圖（0 到 19 以外）或不是空地。 |
+| INVAILD_MOVE | 目標格超出地圖（0 到 19 以外）或不是空地（牆、可破壞牆或炸彈）。 |
+
+### 2.7 放置炸彈
+
+~~~text
+PUT_BOMB\n
+~~~
+
+不帶參數，炸彈放在玩家目前所在的格子。PUT_BOMB 只在 Game_Start 狀態合法。
+
+操作被 Server 接受時：
+
+~~~text
+OK PUT_BOMB\n
+~~~
+
+接著房內所有 Client（包含放置者）都會收到 BOMB ... PUT_AT（見 3.9）。
+
+可能的錯誤：
+
+~~~text
+ERROR PUT_BOMB NOT_IN_ROOM\n
+ERROR PUT_BOMB INVALID_ROOM_STATE\n
+ERROR PUT_BOMB INVAILD_PLAYER\n
+ERROR PUT_BOMB INVAILD_STATE\n
+ERROR PUT_BOMB NO_MORE_BOMB\n
+ERROR PUT_BOMB BOMB_EXISTS_HERE\n
+ERROR PUT_BOMB MAX_BOMB\n
+~~~
+
+| 錯誤碼 | 情況 |
+|---|---|
+| INVAILD_STATE | 玩家處於暈眩（dizzy）或已死亡。 |
+| NO_MORE_BOMB | 該玩家場上未爆炸的炸彈已達上限（每人 15 顆）。 |
+| BOMB_EXISTS_HERE | 腳下這格已經有炸彈。 |
+| MAX_BOMB | 整場炸彈數已達上限（60 顆）。 |
 
 ## 3. Server 主動訊息
 
@@ -262,7 +297,7 @@ STATE_CHANGE_TO <state>\n
 | 1 | Select_Character | 玩家選角，最長約 10 秒。 |
 | 2 | Select_Character_Countdown | 選角完成後約 2 秒過場。 |
 | 3 | Game_Start_Countdown | 遊戲開始前約 3 秒倒數。 |
-| 4 | Game_Start | 遊戲操作階段，MOVE 在此階段合法。 |
+| 4 | Game_Start | 遊戲操作階段，MOVE、PUT_BOMB 在此階段合法。 |
 | 5 | Game_End | 遊戲結束。 |
 
 目前已驗證流程：
@@ -335,7 +370,7 @@ PLAYER <other_id_1> HIT_AND_MOVE_TO <other_1_final_x> <other_1_final_y>\n
 1. 撞人者退回移動前的格子。
 2. 被撞者朝撞人者的移動方向被推一格。
 3. 若被推的目標格上有其他玩家，該玩家也會被同方向推一格（連鎖）；前一位被撞者停在被推到的格子上。
-4. 若連鎖中最後一位被撞者的目標格是牆或超出地圖，整條連鎖上的被撞者都不移動，維持原位。
+4. 若連鎖中最後一位被撞者的目標格是牆、可破壞牆、炸彈或超出地圖，整條連鎖上的被撞者都不移動，維持原位。
 5. 碰撞後，撞人者與所有被撞者都進入 dizzy，約 1 秒後恢復（見 3.8）。被撞者若原本已在 dizzy，暈眩期限不會重新計算。
 6. 已死亡的玩家不參與碰撞，可直接穿過。
 
@@ -359,6 +394,61 @@ PLAYER <member_id> DIZZY_RECOVER\n
 - 暈眩期間該玩家的 MOVE 會回覆 ERROR MOVE INVAILD_STATE。
 - 收到 DIZZY_RECOVER 後，該玩家才可以再次移動。
 - 同一次碰撞中的多位玩家通常會在同一輪一起恢復，訊息順序不保證。
+
+### 3.9 放置炸彈
+
+~~~text
+BOMB <bomb_id> PUT_AT <x> <y>\n
+~~~
+
+- bomb_id 是 Server 分配的炸彈編號（0 到 59），不是 member ID。Server 使用目前最小的空編號，炸彈爆炸後編號會被重複使用，所以 Client 收到 EXPLODES_AT 後就應刪除該編號的炸彈。
+- x、y 是炸彈所在格，也就是放置者當下的位置。
+- 炸彈約 5 秒後爆炸（見 3.10）。
+- 放置者可以停在炸彈上，也可以離開；離開後包含放置者在內的所有玩家都不能走進或被推進該格，直到它爆炸。
+
+範例：member 0 在 (0,0) 放下第一顆炸彈：
+
+~~~text
+OK PUT_BOMB\n
+BOMB 0 PUT_AT 0 0\n
+~~~
+
+### 3.10 炸彈爆炸
+
+炸彈到期時，Server 依序向房內所有 Client 廣播：
+
+~~~text
+BOMB <bomb_id> EXPLODES_AT <x> <y>\n
+[WALL_BREAK_AT <x> <y>\n ...]
+[PLAYER <member_id> DIE\n ...]
+~~~
+
+- EXPLODES_AT 一定是第一則，x、y 是炸彈位置；炸彈格隨即變回空地。
+- 之後是這顆炸彈炸掉的每一面可破壞牆，該格變為空地。
+- 最後是被炸死的每位玩家。
+- 同一輪有多顆炸彈爆炸時，依 bomb_id 由小到大，每顆炸彈各自送出上面一組訊息。
+
+爆炸範圍：
+
+1. 以炸彈為中心的十字形，上下左右各 2 格，含炸彈本身那格。
+2. 碰到地圖邊界或不可破壞的牆就停止，牆後的格子不受影響。
+3. 碰到可破壞的牆會將其炸掉（WALL_BREAK_AT），且爆炸不會被可破壞的牆擋住，會繼續往後延伸到滿 2 格（牆後的玩家也會被炸到）。
+4. 範圍內所有存活玩家死亡（包含放置者自己）。
+5. 目前沒有連鎖引爆：範圍內的其他炸彈不會提前爆炸。
+
+死亡後：
+
+- 該玩家的 MOVE、PUT_BOMB 會回覆 ERROR ... INVAILD_STATE。
+- 死亡玩家不參與碰撞，其他玩家可以穿過他所在的格子。
+- 他放在場上的炸彈仍會照常爆炸。
+
+範例：bomb 0 在 (5,2)，下方 (5,3) 為可破壞牆，member 1 站在 (3,2)：
+
+~~~text
+BOMB 0 EXPLODES_AT 5 2\n
+WALL_BREAK_AT 5 3\n
+PLAYER 1 DIE\n
+~~~
 
 ## 4. 指令解析錯誤
 
@@ -384,3 +474,6 @@ ERROR COMMAND <parse_error>\n
 - STATE_CHANGE_TO 3 之後、STATE_CHANGE_TO 4 之前收到的 MOVE_TO 是初始位置，應直接放置角色。
 - 碰撞時應完整處理 MOVE_TO 與其後所有連續的 HIT_AND_MOVE_TO（共 3 到 5 則），再以 HIT_AND_MOVE_TO 保存每位玩家的最終位置。
 - 收到 HIT_AND_MOVE_TO 的玩家進入暈眩，直到收到該玩家的 DIZZY_RECOVER 為止。
+- 以 bomb_id 管理場上炸彈：收到 PUT_AT 時新增，收到同編號的 EXPLODES_AT 時移除（編號會被重複使用）。
+- 爆炸範圍由 Client 依 3.10 的規則與本地地圖自行計算來播放火焰動畫；牆與玩家狀態以 WALL_BREAK_AT、PLAYER DIE 為準。
+- 收到 PLAYER DIE 後，該玩家不能再操作。

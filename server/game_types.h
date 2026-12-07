@@ -14,7 +14,7 @@
 
 #include "unp.h"
 #include "common.h"
-#define maxbomb 60
+
 
 typedef enum {
     Game_SUCCESS = 1,
@@ -25,7 +25,12 @@ typedef enum {
     Game_ERROR_INVAILD_PLAYER = -34,
     Game_ERROR_INVAILD_STATE = -36,
     Game_ERROR_INVAILD_MOVE = -37,
-    Game_ERROR_HIT = -38 //相撞
+    Game_ERROR_HIT = -38, //相撞
+    Game_ERROR_MAX_BOMB_FOR_PLAYER = -39,
+    Game_ERROR_CLOCK = -40,
+    Game_ERROR_MAX_BOMB = -41,
+    Game_ERROR_INVAILD_BOMB = -42, 
+    Game_ERROR_BOMB_EXIST = -43
 } GameResult;
 
 typedef struct {
@@ -40,6 +45,12 @@ typedef struct {
     PlayerState mover_state;
 } MoveResult;
 
+typedef struct bomb{
+    XY pos;
+    struct timespec timeout;
+    int powerful, owner, used;// powerful for skill
+}Bomb;
+
 typedef struct game
 {
     GamePlayer player[4];
@@ -49,8 +60,17 @@ typedef struct game
     int map_length;
 }Game;
 
+
+typedef struct{
+    int wall_break[mapLength][mapLength], player_dead[ROOM_MAX_PLAYERS], is_player_dead;
+    XY bomb_pos;
+}GameExplodeResult;
+
 typedef struct{
     int is_dizzy_recover, dizzy_recover_arr[ROOM_MAX_PLAYERS];
+    int bomb_explode_num, bomb_explode_arr[maxbomb];
+    GameExplodeResult bomb_explode_res[maxbomb];
+    //skill
 }GameTimeoutResult;
 
 #endif

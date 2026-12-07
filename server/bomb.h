@@ -10,3 +10,15 @@
  * 5. 定義是否連鎖引爆、爆炸持續時間與擁有者離線後的處理。
  */
 
+#ifndef BOMB_H
+#define BOMB_H
+
+#include "unp.h"
+#include "game_types.h"
+#include "map.h"
+
+int bomb_put(Game *game, int player_id, MoveResult *res);
+
+int bomb_explode(Game *game, int bomb_id, GameExplodeResult *res);
+
+#endif

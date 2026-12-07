@@ -396,15 +396,15 @@ int game_movement(int roomid, int connfd, char *command, int args, MoveResult *r
     res->mover_id = room->player[idx].member_id;
 
     if(strcmp(command,"MOVE") == 0){
-        result = player_move(&(room->game), args, res->mover_id, res);
+        result = game_player_move(&(room->game), args, res->mover_id, res);
         return result;
     }
     else if(strcmp(command, "PUT_BOMB") == 0){
-        result = bomb_put(&(room->game), res->mover_id);
+        result = game_bomb_put(&(room->game), res->mover_id, res);
         return result;
     }
     else if(strcmp(command, "SKILL") == 0){
-        result = skill_use(&(room->game), res->mover_id);
+        result = game_skill_use(&(room->game), res->mover_id);
         return result;
     }
 

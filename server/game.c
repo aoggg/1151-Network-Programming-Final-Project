@@ -40,14 +40,13 @@ int game_init(Game *game, int player_cnt, int *playerid){
         game->player[playerid[i]].pos.y = (game->map_length - 1) * (i / 2);
    }
 
-   for(int i = 0; i < maxbomb; i++) game->bomb[i].state = unused;
-   //loadmap(game->map)
+   for(int i = 0; i < maxbomb; i++) game->bomb[i].used = 0;
    
    return Game_SUCCESS;
 }
 
 
-int player_move(Game *game, direction dir, int player_id, MoveResult *res){
+int game_player_move(Game *game, direction dir, int player_id, MoveResult *res){
     if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
         return Game_ERROR_INVAILD_PLAYER;
     
@@ -61,7 +60,7 @@ int player_move(Game *game, direction dir, int player_id, MoveResult *res){
 }
 
 
-int bomb_put(Game *game, int player_id){
+int game_bomb_put(Game *game, int player_id, MoveResult *res){
     if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
         return Game_ERROR_INVAILD_PLAYER;
     
@@ -70,11 +69,11 @@ int bomb_put(Game *game, int player_id){
 
     if(game->player[player_id].bomb_used == maxbomb4player)
         return Game_ERROR_NO_MORE_BOMB;
-    //put bomb
-    return Game_SUCCESS;
+
+    return bomb_put(game, player_id, res);
 }
 
-int skill_use(Game *game, int player_id){
+int game_skill_use(Game *game, int player_id){
     if(player_id >= 4 || player_id < 0 || game->player[player_id].state == not_exist)
         return Game_ERROR_INVAILD_PLAYER;
     
@@ -93,6 +92,22 @@ int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now){
                 res->is_dizzy_recover = 1;
                 res->dizzy_recover_arr[i] = 1;
                 game->player[i].state = normal;
+            }
+        }
+    }
+    for(int i = 0; i < maxbomb; i++){
+        if(game->bomb[i].used){
+            if(timespec_reached(now, &(game->bomb[i].timeout))){
+                bomb_explode(game, i, &(res->bomb_explode_res[i]));
+                if(res->bomb_explode_res[i].is_player_dead){
+                    for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                        if(res->bomb_explode_res[i].player_dead[j]){
+                            game->player[j].state = dead;
+                        }
+                    }
+                }
+                res->bomb_explode_arr[i] = 1;
+                res->bomb_explode_num++;
             }
         }
     }

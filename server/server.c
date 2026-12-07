@@ -20,7 +20,10 @@ typedef enum {
     GAME_BROADCAST_USESKILL,
     GAME_BROADCAST_BOMBPUT, 
     GAME_BROADCAST_PLAYER_HIT,
-    GAME_BROADCAST_DIZZY_RECOVER
+    GAME_BROADCAST_DIZZY_RECOVER, 
+    GAME_BROADCAST_WALL_BREAK,
+    GAME_BROADCAST_PLAYER_DIE, 
+    GAME_BROADCAST_BOMB_EXPLODE
 } GameBroadcastType;
 
 static const char *command_name(ProtocolCommandType type)
@@ -156,6 +159,23 @@ static void broadcast_game_event(int room_id,
     case GAME_BROADCAST_DIZZY_RECOVER:
         length = protocol_format_dizzy_recover(message, sizeof(message),
                                               actor_id);
+        break;
+    case GAME_BROADCAST_BOMBPUT:
+        length = protocol_format_bomb_put(message, sizeof(message),
+                                              actor_id, value, extra_value);
+        break;
+    case GAME_BROADCAST_WALL_BREAK:
+        length = protocol_format_wall_break(message, sizeof(message),
+                                              value, extra_value);
+        break;
+    case GAME_BROADCAST_PLAYER_DIE:
+        length = protocol_format_player_die(message, sizeof(message),
+                                              actor_id);
+        break;
+    case GAME_BROADCAST_BOMB_EXPLODE:
+        length = protocol_format_bomb_explode(message, sizeof(message),
+                                              actor_id, value, extra_value);
+        break;
     }
 
     if (length < 0) {
@@ -240,11 +260,31 @@ static const char *game_error(int result)
     case Game_ERROR_INVAILD_STATE: return "INVAILD_STATE";
     case Game_ERROR_INVAILD_MOVE: return "INVAILD_MOVE";
     case Game_ERROR_HIT: return "HIT";
+    case Game_ERROR_MAX_BOMB_FOR_PLAYER: return "MAX_BOMB_FOR_PLAYER";
+    case Game_ERROR_CLOCK: return "CLOCK_ERROR";
+    case Game_ERROR_MAX_BOMB: return "MAX_BOMB";
+    case Game_ERROR_INVAILD_BOMB: return "INVAILD_BOMB";
+    case Game_ERROR_BOMB_EXIST: return "BOMB_EXISTS_HERE";
+
+    
     default: return "Game_ERROR";
     }
 
 }
-
+    // Game_SUCCESS = 1,
+    // Game_ERROR_NO_MORE_BOMB = -35,
+    // Game_ERROR = -31,
+    // Game_ERROR_NO_PLAYER = -32,
+    // Game_ERROR_MAP_CREATE_ERROR = -33,
+    // Game_ERROR_INVAILD_PLAYER = -34,
+    // Game_ERROR_INVAILD_STATE = -36,
+    // Game_ERROR_INVAILD_MOVE = -37,
+    // Game_ERROR_HIT = -38, //相撞
+    // Game_ERROR_MAX_BOMB_FOR_PLAYER = -39,
+    // Game_ERROR_CLOCK = -40,
+    // Game_ERROR_MAX_BOMB = -41,
+    // Game_ERROR_INVAILD_BOMB = -42, 
+    // Game_ERROR_BOMB_EXIST = -43
 // if new protocal come here
 static void handle_command(ClientSession *sessions, int client_id,
                            const ProtocolCommand *command)
@@ -255,127 +295,151 @@ static void handle_command(ClientSession *sessions, int client_id,
     int member_id;
 
     switch (command->type) {
-    case PROTOCOL_COMMAND_ROOM_CREATE:
-        if (!require_room_membership(session, "ROOM_CREATE", 0))
+        case PROTOCOL_COMMAND_ROOM_CREATE:{
+            if (!require_room_membership(session, "ROOM_CREATE", 0))
+                return;
+            room_id = room_init(session->fd);
+            if (room_id < 0) {
+                send_error(session->fd, "ROOM_CREATE", "NO_ROOM_SLOT");
+                return;
+            }
+            session->room_id = room_id;
+            member_id = room_get_member_id(room_id, session->fd);
+            send_room_entered(session->fd, room_id, member_id, "ROOM_CREATE");
+            broadcast_room_event(room_id,
+                                ROOM_BROADCAST_MEMBERS, -1, 0, 0);
             return;
-        room_id = room_init(session->fd);
-        if (room_id < 0) {
-            send_error(session->fd, "ROOM_CREATE", "NO_ROOM_SLOT");
+        }    
+        case PROTOCOL_COMMAND_ROOM_JOIN:{
+            if (!require_room_membership(session, "ROOM_JOIN", 0))
+                return;
+            result = room_join(command->room_id, session->fd);
+            if (result < 0) {
+                send_error(session->fd, "ROOM_JOIN", room_error(result, "ROOM_JOIN"));
+                return;
+            }
+            session->room_id = command->room_id;
+            member_id = room_get_member_id(session->room_id, session->fd);
+            send_room_entered(session->fd, session->room_id, member_id, "ROOM_JOIN");
+            broadcast_room_event(command->room_id,
+                                ROOM_BROADCAST_MEMBERS, -1, 0, 0);
+            share_roomate_status(session->room_id, 1, session->fd, 1);
             return;
-        }
-        session->room_id = room_id;
-        member_id = room_get_member_id(room_id, session->fd);
-        send_room_entered(session->fd, room_id, member_id, "ROOM_CREATE");
-        broadcast_room_event(room_id,
-                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
-        return;
-    case PROTOCOL_COMMAND_ROOM_JOIN:
-        if (!require_room_membership(session, "ROOM_JOIN", 0))
+        }    
+        case PROTOCOL_COMMAND_ROOM_LEAVE:{
+            if (!require_room_membership(session, "ROOM_LEAVE", 1))
+                return;
+            room_id = session->room_id;
+            result = room_leave(room_id, session->fd);
+            if (result < 0) {
+                send_error(session->fd, "ROOM_LEAVE", "ROOM_ERROR");
+                return;
+            }
+            session->room_id = -1;
+            send_ok(session->fd, "ROOM_LEAVE", 1, room_id);
+            broadcast_room_event(room_id,
+                                ROOM_BROADCAST_MEMBERS, -1, 0, 0);
             return;
-        result = room_join(command->room_id, session->fd);
-        if (result < 0) {
-            send_error(session->fd, "ROOM_JOIN", room_error(result, "ROOM_JOIN"));
-            return;
-        }
-        session->room_id = command->room_id;
-        member_id = room_get_member_id(session->room_id, session->fd);
-        send_room_entered(session->fd, session->room_id, member_id, "ROOM_JOIN");
-        broadcast_room_event(command->room_id,
-                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
-        share_roomate_status(session->room_id, 1, session->fd, 1);
-        return;
-    case PROTOCOL_COMMAND_ROOM_LEAVE:
-        if (!require_room_membership(session, "ROOM_LEAVE", 1))
-            return;
-        room_id = session->room_id;
-        result = room_leave(room_id, session->fd);
-        if (result < 0) {
-            send_error(session->fd, "ROOM_LEAVE", "ROOM_ERROR");
-            return;
-        }
-        session->room_id = -1;
-        send_ok(session->fd, "ROOM_LEAVE", 1, room_id);
-        broadcast_room_event(room_id,
-                             ROOM_BROADCAST_MEMBERS, -1, 0, 0);
-        return;
-    case PROTOCOL_COMMAND_READY:
-        if (!require_room_membership(session, "READY", 1))
-            return;
-        result = player_ready(session->room_id, session->fd);
-        if (result < 0) {
-            send_error(session->fd, "READY", room_error(result, "READY"));
-            return;
-        }
-        
-        send_ok(session->fd, "READY", 0, 0);
-        broadcast_room_event(session->room_id,
-                            ROOM_BROADCAST_READY, session->fd, 1, 0);
-    
-        if(result == ROOM_ALL_READY){
-            int state_result = room_change_state(session->room_id);
-                if (state_result < 0){
-                    fprintf(stderr, "room %d state change failed: %d\n",
-                            session->room_id, state_result);
-                    return;
-                }
-            broadcast_room_event(session->room_id,
-                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character, 0);
-        }
-
-        return;
-    case PROTOCOL_COMMAND_SELECT:
-        if (!require_room_membership(session, "SELECT", 1))
-            return;
-        result = select_character(session->room_id, session->fd,
-                                  command->character_id);
-        if (result < 0) {
-            send_error(session->fd, "SELECT", room_error(result, "SELECT"));
-            return;
-        }
-        send_ok(session->fd, "SELECT", 0, 0);
-        broadcast_room_event(session->room_id,
-                            ROOM_BROADCAST_SELECTED, session->fd, command->character_id, 1);
-        if(result == ROOM_ALL_SELECT){
-            int state_result = room_change_state(session->room_id);
-                if (state_result < 0){
-                    fprintf(stderr, "room %d state change failed: %d\n",
-                            session->room_id, state_result);
-                    return;
-                }
+        }    
+        case PROTOCOL_COMMAND_READY:{
+            if (!require_room_membership(session, "READY", 1))
+                return;
+            result = player_ready(session->room_id, session->fd);
+            if (result < 0) {
+                send_error(session->fd, "READY", room_error(result, "READY"));
+                return;
+            }
             
+            send_ok(session->fd, "READY", 0, 0);
             broadcast_room_event(session->room_id,
-                                ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character_Countdown, 0);
-        }
+                                ROOM_BROADCAST_READY, session->fd, 1, 0);
         
-        return;
-    case PROTOCOL_COMMAND_MOVE:
-        if (!require_room_membership(session, "MOVE", 1))
+            if(result == ROOM_ALL_READY){
+                int state_result = room_change_state(session->room_id);
+                    if (state_result < 0){
+                        fprintf(stderr, "room %d state change failed: %d\n",
+                                session->room_id, state_result);
+                        return;
+                    }
+                broadcast_room_event(session->room_id,
+                                    ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character, 0);
+            }
+
             return;
-        MoveResult res;
-        res.mover_id = session->fd;
-        result = game_movement(session->room_id, session->fd, "MOVE", command->direction, &res);
-        if (result < 0) {
-            if(result == Game_ERROR_HIT){
-                send_ok(session->fd, "MOVE", 0, 0);
-                broadcast_game_event(session->room_id,
-                            GAME_BROADCAST_MOVE, res.mover_id, res.direction_pos.x, res.direction_pos.y);
-                broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
-                for(int i  = 0; i < res.affect_num; i++)broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id[i], res.other_pos[i].x, res.other_pos[i].y);
+        }    
+        case PROTOCOL_COMMAND_SELECT:{
+            if (!require_room_membership(session, "SELECT", 1))
+                return;
+            result = select_character(session->room_id, session->fd,
+                                    command->character_id);
+            if (result < 0) {
+                send_error(session->fd, "SELECT", room_error(result, "SELECT"));
                 return;
             }
-            else{
-                if(result < -30)
-                    send_error(session->fd, "MOVE", game_error(result));
-                else 
-                    send_error(session->fd, "MOVE", room_error(result, "MOVE"));
-                return;
+            send_ok(session->fd, "SELECT", 0, 0);
+            broadcast_room_event(session->room_id,
+                                ROOM_BROADCAST_SELECTED, session->fd, command->character_id, 1);
+            if(result == ROOM_ALL_SELECT){
+                int state_result = room_change_state(session->room_id);
+                    if (state_result < 0){
+                        fprintf(stderr, "room %d state change failed: %d\n",
+                                session->room_id, state_result);
+                        return;
+                    }
+                
+                broadcast_room_event(session->room_id,
+                                    ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character_Countdown, 0);
             }
+            
+            return;
+        }    
+        case PROTOCOL_COMMAND_MOVE:{
+            if (!require_room_membership(session, "MOVE", 1))
+                return;
+            MoveResult res;
+            res.mover_id = session->fd;
+            result = game_movement(session->room_id, session->fd, "MOVE", command->direction, &res);
+            if (result < 0) {
+                if(result == Game_ERROR_HIT){
+                    send_ok(session->fd, "MOVE", 0, 0);
+                    broadcast_game_event(session->room_id,
+                                GAME_BROADCAST_MOVE, res.mover_id, res.direction_pos.x, res.direction_pos.y);
+                    broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+                    for(int i  = 0; i < res.affect_num; i++)broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id[i], res.other_pos[i].x, res.other_pos[i].y);
+                    return;
+                }
+                else{
+                    if(result < -30)
+                        send_error(session->fd, "MOVE", game_error(result));
+                    else 
+                        send_error(session->fd, "MOVE", room_error(result, "MOVE"));
+                    return;
+                }
+            }
+            
+            send_ok(session->fd, "MOVE", 0, 0);
+            broadcast_game_event(session->room_id,
+                                GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+            
+            return;
         }
-        
-        send_ok(session->fd, "MOVE", 0, 0);
-        broadcast_game_event(session->room_id,
-                            GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y);
-    
+        case PROTOCOL_COMMAND_PUT_BOMB:{
+            MoveResult res;
+            res.mover_id = session->fd;
+            if (!require_room_membership(session, "PUT_BOMB", 1))
+                return;
+            result = game_movement(session->room_id, session->fd, "PUT_BOMB", command->direction, &res);
+            if (result < 0){
+                if(result < -30)
+                    send_error(session->fd, "PUT_BOMB", game_error(result));
+                else 
+                    send_error(session->fd, "PUT_BOMB", room_error(result, "PUT_BOMB"));
+                return;
+            }
+            send_ok(session->fd, "PUT_BOMB", 0, 0);
+            broadcast_game_event(session->room_id,
+                                GAME_BROADCAST_BOMBPUT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+        }                        
     }
 }
 
@@ -533,7 +597,28 @@ int server_main(Network *net)
                         }
                     }
                     //bomb check
+                    if(res.bomb_explode_num > 0){
+                        for(int k = 0; k < maxbomb; k++){
+                            if(res.bomb_explode_arr[k]){
+                                broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE, k, res.bomb_explode_res[k].bomb_pos.x, res.bomb_explode_res[k].bomb_pos.y);
+                                for(int x = 0; x < mapLength; x++){
+                                    for(int y = 0; y < mapLength; y++){
+                                        if(res.bomb_explode_res[k].wall_break[x][y]){
+                                            broadcast_game_event(i, GAME_BROADCAST_WALL_BREAK, -1, x, y);
+                                        }
+                                    }
+                                }
+                                if(res.bomb_explode_res[k].is_player_dead){
+                                    for(int idx = 0; idx < ROOM_MAX_PLAYERS; idx++){
+                                        if(res.bomb_explode_res[k].player_dead[idx]){
+                                            broadcast_game_event(i, GAME_BROADCAST_PLAYER_DIE, idx, 0, 0);
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
+                    }
                     //skill cd check
 
                     //skill lasting check

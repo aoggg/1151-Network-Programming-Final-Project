@@ -16,15 +16,16 @@
 #include "unp.h"
 #include "game_types.h"
 #include "movement.h"
+#include "bomb.h"
 #include "map.h"
 
 int game_init(Game *game, int player_cnt, int *playerid);
 
-int player_move(Game *game, direction dir, int player_id, MoveResult *res);
+int game_player_move(Game *game, direction dir, int player_id, MoveResult *res);
 
-int bomb_put(Game *game, int player_id);
+int game_bomb_put(Game *game, int player_id, MoveResult *res);
 
-int skill_use(Game *game, int player_id);
+int game_skill_use(Game *game, int player_id);
 
 int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now);
 

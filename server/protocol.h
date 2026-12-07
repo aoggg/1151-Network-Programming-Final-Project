@@ -68,4 +68,12 @@ int protocol_format_player_hit(char *output, size_t capacity,
                                 int member_id, int posx, int posy);
 int protocol_format_dizzy_recover(char *output, size_t capacity,
                                 int member_id);
+int protocol_format_bomb_put(char *output, size_t capacity,
+                                int member_id, int posx, int posy);
+int protocol_format_wall_break(char *output, size_t capacity,
+                                int posx, int posy);
+int protocol_format_player_die(char *output, size_t capacity,
+                                int member_id);
+int protocol_format_bomb_explode(char *output, size_t capacity,
+                                int member_id, int posx, int posy);
 #endif

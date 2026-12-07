@@ -20,6 +20,7 @@ typedef enum{
 
 // game 
 #define maxbomb4player 15
+#define maxbomb 60
 
 typedef enum {
     
@@ -36,21 +37,16 @@ typedef enum{
 typedef enum{
     road,
     wall,
-    weakwall
+    weakwall,
+    bomb
 }TileType;
 
 typedef enum{
     dead,
-    normal, 
-    skill_used,
+    normal,
     dizzy, 
     not_exist
 }PlayerState;
-
-typedef enum{
-    used,
-    unused
-}BombState;//on field or not
 
 typedef struct xy{
     int x, y;
@@ -59,17 +55,12 @@ typedef struct xy{
 typedef struct gameplayer{
     XY pos;
     struct timespec skill_timeout, dizzy_timeout;
-    int bomb_used, id;
+    int bomb_used, id, skill_using;
     direction look;
     PlayerState state;
 }GamePlayer;
 
-typedef struct bomb{
-    XY pos;
-    struct timespec timeout;
-    int powerful;// for skill
-    BombState state;
-}Bomb;
+
 
 #define mapLength 20
 

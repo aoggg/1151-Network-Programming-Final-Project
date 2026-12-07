@@ -37,9 +37,27 @@ int map_init(Game *game, int map_id){
     return Game_SUCCESS;
 }
 
+TileType map_return_type(Game *game, XY pos){
+    return game->map[pos.x][pos.y];
+}
+
 int map_wall_destory(Game *game, XY pos){
-    if(game->map[pos.x][pos.y] == weakwall) return 1;
+    if(game->map[pos.x][pos.y] == weakwall){
+        game->map[pos.x][pos.y] = road;
+        return 1;
+    }
     else return 0;
+}
+
+int player_in_explode(Game *game, XY pos){
+    for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+        if(game->player[i].pos.x ==  pos.x && game->player[i].pos.y ==  pos.y){
+            if(game->player[i].state != dead  && game->player[i].state != not_exist){
+                return i;
+            }
+        }
+    }
+    return -1;
 }
 
 int vaild_move(Game *game, XY pos, direction dir){

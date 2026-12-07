@@ -239,6 +239,43 @@ int protocol_format_player_move(char *output, size_t capacity,
     return finish_format(written, capacity);
 }
 
+int protocol_format_bomb_put(char *output, size_t capacity,
+                                int member_id, int posx, int posy)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
+        return -1;
+    written = snprintf(output, capacity, "BOMB %d PUT_AT %d %d\n",
+                       member_id, posx, posy);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_bomb_explode(char *output, size_t capacity,
+                                int member_id, int posx, int posy)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
+        return -1;
+    written = snprintf(output, capacity, "BOMB %d EXPLODES_AT %d %d\n",
+                       member_id, posx, posy);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_wall_break(char *output, size_t capacity,
+                                int posx, int posy)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
+        return -1;
+    written = snprintf(output, capacity, "WALL_BREAK_AT %d %d\n",
+                       posx, posy);
+    return finish_format(written, capacity);
+}
+
+
 int protocol_format_player_hit(char *output, size_t capacity,
                                 int member_id, int posx, int posy)
 {
@@ -259,6 +296,18 @@ int protocol_format_dizzy_recover(char *output, size_t capacity,
     if(output == NULL || capacity == 0)
         return -1;
     written = snprintf(output, capacity, "PLAYER %d DIZZY_RECOVER\n",
+                       member_id);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_player_die(char *output, size_t capacity,
+                                int member_id)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "PLAYER %d DIE\n",
                        member_id);
     return finish_format(written, capacity);
 }
