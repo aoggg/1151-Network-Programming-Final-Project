@@ -14,7 +14,7 @@ struct CharacterInfo {
     const char* description;
     bool passive;
 };
-constexpr std::array<CharacterInfo, 4> characters = {{
+constexpr std::array<CharacterInfo, ROOM_CHARACTER_COUNT> characters = {{
     {"CORAL", UIColors::Coral, "INVISIBILITY",
      "短時間內隱藏自己，讓其他玩家無法看見你。", false},
     {"HONEY", UIColors::Honey, "EXTRA LIFE",
@@ -71,7 +71,7 @@ bool HasFrame(const CharacterSprite& sprite) {
 
 CharacterSelection::CharacterSelection(Texture2D& card, Texture2D& button, Texture2D& redButton, Font& font,
                                      Font& detailFont, Font& bodyFont,
-                                     const std::array<CharacterSprite, 4>& sprites)
+                                     const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& sprites)
     : card_(card), font_(font), detailFont_(detailFont), bodyFont_(bodyFont), sprites_(sprites),
       confirm_(button, {372, 616, 216, 72}, "CONFIRM", detailFont, 42, UIColors::ButtonText),
       cancel_(redButton, {372, 616, 216, 72}, "CANCEL", detailFont, 42, UIColors::RedButtonText) {
@@ -81,7 +81,7 @@ CharacterSelection::CharacterSelection(Texture2D& card, Texture2D& button, Textu
 }
 
 std::optional<CharacterId> CharacterSelection::LocalConfirmed() const {
-    if (state_.localSlot < 0 || state_.localSlot >= 4) return std::nullopt;
+    if (state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS) return std::nullopt;
     const auto& local = state_.players[state_.localSlot];
     if (local.occupied && local.confirmed && Valid(*local.confirmed)) return local.confirmed;
     return std::nullopt;
@@ -115,9 +115,9 @@ bool CharacterSelection::IsCountdownExpired() const {
 }
 
 bool CharacterSelection::CanConfirm() const {
-    if (!state_.selectionOpen || IsCountdownExpired() || state_.localSlot < 0 || state_.localSlot >= 4 ||
+    if (!state_.selectionOpen || IsCountdownExpired() || state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS ||
         !state_.players[state_.localSlot].occupied || LocalConfirmed()) return false;
-    for (int p = 0; p < 4; ++p) {
+    for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
         const auto& player = state_.players[p];
         if (p != state_.localSlot && player.occupied && player.confirmed == preview_) return false;
     }
@@ -130,7 +130,7 @@ CharacterSelectionRequest CharacterSelection::Update() {
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         pressedCard_ = -1;
         if (state_.selectionOpen && !confirmed) {
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < ROOM_CHARACTER_COUNT; ++i)
                 if (CheckCollisionPointRec(mouse, CardBounds(i))) pressedCard_ = i;
         }
     }
@@ -143,7 +143,7 @@ CharacterSelectionRequest CharacterSelection::Update() {
     const bool confirmClicked = confirm_.Update(CanConfirm());
     const bool cancelClicked = cancel_.Update(state_.selectionOpen && !IsCountdownExpired() &&
                                               state_.cancelAllowed && confirmed.has_value());
-    if (!state_.selectionOpen || IsCountdownExpired() || state_.localSlot < 0 || state_.localSlot >= 4 ||
+    if (!state_.selectionOpen || IsCountdownExpired() || state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS ||
         !state_.players[state_.localSlot].occupied) return {};
     if (confirmed && cancelClicked) return {CharacterSelectionAction::CancelRequested, std::nullopt};
     if (CanConfirm() && confirmClicked) return {CharacterSelectionAction::ConfirmRequested, preview_};
@@ -172,7 +172,7 @@ void CharacterSelection::Draw(const char* status) const {
     const auto timerSize = MeasureTextEx(bodyFont_, timer.c_str(), 24, spacing);
     Text(bodyFont_, timer, {804 - timerSize.x, 94}, 24, timerColor);
     bool missingSprite = false;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < ROOM_CHARACTER_COUNT; ++i) {
         const auto r = CardBounds(i);
         const auto& info = characters[i];
         if (card_.id != 0) DrawTexturePro(card_, {0, 0, 48, 64}, r, {0, 0}, 0, WHITE);
@@ -208,9 +208,9 @@ void CharacterSelection::Draw(const char* status) const {
             Center(font_, "?", {r.x + 51, r.y + 42, 42, 54}, 32, UIColors::SecondaryText);
             Center(bodyFont_, "NO SPRITE", {r.x, r.y + 102, 144, 20}, 12, UIColors::SecondaryText);
         }
-        std::array<int, 4> occupants{};
+        std::array<int, ROOM_MAX_PLAYERS> occupants{};
         int tagCount = 0;
-        for (int p = 0; p < 4; ++p) {
+        for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
             const auto& player = state_.players[p];
             if (player.occupied && player.confirmed == static_cast<CharacterId>(i))
                 occupants[tagCount++] = p;
@@ -256,7 +256,7 @@ void CharacterSelection::Draw(const char* status) const {
     int participants = 0;
     int confirmedCount = 0;
     std::string waiting;
-    for (int p = 0; p < 4; ++p) {
+    for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
         const auto& player = state_.players[p];
         if (!player.occupied) continue;
         ++participants;

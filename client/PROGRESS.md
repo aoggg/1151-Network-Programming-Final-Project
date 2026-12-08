@@ -1,20 +1,25 @@
 # Client 進度與 Server 串接
 
-進度日期 2026-11-19，於 11/20 核對並更新。
+更新日期 2026-12-08。
 
 ## 目前進度
 
-- raylib GUI 已有主選單、Lobby 和正式選角畫面，沿用共用配色、像素素材與中文字體。建房、加房、READY 與確認角色已接到既有 TCP Client。
-- 成員、準備狀態、角色歸屬與階段切換依 Server 回覆更新。按下確認會送出 `SELECT <character_id>`，收到廣播後才顯示鎖定。配合現有協定，正式畫面停用取消選角。
-- 收到選角階段通知後顯示約 10 秒倒數。這是以本地收到通知的時間估算，階段結束仍以 Server 為準。收到 `STATE_CHANGE_TO 2` 後顯示等待遊戲畫面的狀態，地圖、角色移動與碰撞仍待完成。
-- `gui_client` 和 `gui_preview` 均編譯通過。訊息拆包與狀態轉換檢查已通過，也已有單人進入 Game Start 的畫面紀錄。兩個 GUI Client 的完整操作與同步仍待驗證。
-- raylib 已透過 `external/raylib` submodule 引入，準備與啟動指令見 [README](../README.md)。
+- ClientState 已統一使用 GamePlayer players[]，加入地圖與炸彈位置，修正舊欄位引用與標頭問題。C Client 已能編譯及連結，剩一個未使用參數警告。
+- PLAYER 事件集中到 game_protocol，處理移動、碰撞、暈眩恢復和死亡；另已加入炸彈放置／爆炸、牆破壞事件及開局地圖載入。
+- GUI 已獨立成 client_ui，使用 GuiFrame／GuiAction，gui_client 為離線 Mock。人物跟隨、小地圖、M 切換與 180ms 移動畫面保留。
+- GUI、預覽及純 GUI 檢查通過。新增 C 事件和正式雙 GUI 連線仍待驗收。
 
-## 接下來要一起確認
+## 下次工作 checklist
 
-1. 用兩個 GUI Client 驗證建房／加房、全員 READY、角色競選、逾時自動選角、離房與斷線後的畫面狀態。
-2. 目前 Client 暫按角色 ID 0–3 對應 Coral、Honey、Sage、Mist，需要和 Server 對齊。
-3. Server 目前只廣播階段，尚未傳選角剩餘秒數。若要精確同步倒數，需要一起定義時間資料。建房／加房回覆的 `<room_id> <member_id>` 也需同步到 [通訊協定](../PROTOCOL.md)。
-4. 接續確認開局地圖、出生點、玩家資料，以及移動輸入與位置廣播格式。正式對戰以 Server 的位置與碰撞判定為準。
+- [x] 統一 ClientState 欄位並清除 C Client 編譯／連結錯誤。
+- [x] 拆出遊戲事件模組，接上 PLAYER、BOMB、WALL_BREAK_AT。
+- [ ] 補炸彈爆炸座標與位置一致性驗證，確認重複／無效事件不破壞狀態。
+- [ ] 完成離房、斷線、新一局的玩家、地圖、炸彈及暈眩資料重設，清除剩餘警告。
+- [ ] 提供每幀接收、連線狀態、逐筆事件／快照與 C 操作介面。
+- [ ] 將 GuiAction 轉成 C 操作、快照轉成 GuiFrame，建立正式連線入口。
+- [ ] 將暈眩、炸彈與地圖變化傳入 GUI 並完成呈現。
+- [ ] 驗收兩個正式 GUI 的完整流程。
 
-主選單、Lobby 與選角共用的配色、元件狀態與文字配置見 [UI 配色規範](UI_STYLE.md)。
+現有 Server 協定已有約 1 秒暈眩、DIZZY_RECOVER 及炸彈相關事件，接續核對實際同步行為。現有線上協定不支援取消選角，正式串接需停用離線 Mock 的取消功能。
+
+介面見 [gui_frontend.hpp](ui/include/gui_frontend.hpp)，啟動方式見 [README](../README.md)。

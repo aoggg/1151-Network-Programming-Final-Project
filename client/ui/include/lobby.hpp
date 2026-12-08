@@ -2,12 +2,13 @@
 
 #include <array>
 #include <string>
+#include "common.h"
 #include "button.hpp"
 #include "player_card.hpp"
 
 struct LobbyState {
     std::string roomId;
-    std::array<LobbyPlayer, 4> players{};
+    std::array<LobbyPlayer, ROOM_MAX_PLAYERS> players{};
 };
 
 enum class LobbyAction { None, ToggleReadyRequested, LeaveRequested };

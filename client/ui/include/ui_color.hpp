@@ -20,6 +20,11 @@ namespace UIColors {
     inline constexpr Color Sage = {144, 185, 141, 255};
     inline constexpr Color Mist = {120, 172, 188, 255};
 
+    // Minimap (local player only; never reveal other players here).
+    inline constexpr Color MinimapGrass = {184, 195, 147, 255};
+    inline constexpr Color MinimapWall = {156, 172, 177, 255};
+    inline constexpr Color MinimapBox = {201, 157, 121, 255};
+
     // Status
     inline constexpr Color LocalPlayer = {240, 212, 128, 255}; // #F0D480
     inline constexpr Color Ready       = {143, 182, 139, 255};

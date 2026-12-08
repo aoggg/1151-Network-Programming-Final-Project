@@ -33,7 +33,7 @@ void Lobby::Draw(const char* status) const {
     Center(font_, "ROOM " + state_.roomId, 62, 48, UIColors::Text);
     int count = 0;
     for (const auto& player : state_.players) if (player.occupied) ++count;
-    Center(font_, std::to_string(count) + " / 4 Players", 126, 32, UIColors::SecondaryText);
+    Center(font_, std::to_string(count) + " / " + std::to_string(ROOM_MAX_PLAYERS) + " Players", 126, 32, UIColors::SecondaryText);
     for (std::size_t i = 0; i < state_.players.size(); ++i) {
         card_.Draw({180, 190 + static_cast<float>(i) * 90}, static_cast<int>(i), state_.players[i]);
     }

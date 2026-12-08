@@ -2,10 +2,13 @@
 
 #include <array>
 #include <optional>
+#include "common.h"
 #include "button.hpp"
 
 // UI identities only: the network adapter must explicitly map server character IDs.
 enum class CharacterId { Coral, Honey, Sage, Mist };
+static_assert(ROOM_CHARACTER_COUNT == static_cast<int>(CharacterId::Mist) + 1,
+              "Update the UI character definitions when common.h character count changes");
 
 struct CharacterPlayer {
     bool occupied = false;
@@ -13,7 +16,7 @@ struct CharacterPlayer {
 };
 
 struct CharacterSelectionState {
-    std::array<CharacterPlayer, 4> players{};
+    std::array<CharacterPlayer, ROOM_MAX_PLAYERS> players{};
     int localSlot = 0;
     bool cancelAllowed = true;
     bool selectionOpen = true; // Set false when the server ends character selection.
@@ -36,7 +39,7 @@ class CharacterSelection {
 public:
     CharacterSelection(Texture2D& card, Texture2D& button, Texture2D& redButton, Font& font,
                        Font& detailFont, Font& bodyFont,
-                       const std::array<CharacterSprite, 4>& sprites = {});
+                       const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& sprites = {});
     void SetState(const CharacterSelectionState& state);
     const CharacterSelectionState& GetState() const;
     CharacterId GetPreview() const;
@@ -59,7 +62,7 @@ private:
     Font& font_;
     Font& detailFont_;
     Font& bodyFont_;
-    std::array<CharacterSprite, 4> sprites_;
+    std::array<CharacterSprite, ROOM_CHARACTER_COUNT> sprites_;
     CharacterSelectionState state_;
     CharacterId preview_ = CharacterId::Coral;
     std::optional<double> countdownDeadline_;

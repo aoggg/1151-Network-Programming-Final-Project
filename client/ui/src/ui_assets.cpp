@@ -60,7 +60,7 @@ bool UiAssets::Load() {
     }
     if (characterCard.id != 0) SetTextureFilter(characterCard, TEXTURE_FILTER_POINT);
     // The supplied PNGs are verified 24x24 front-facing single frames.
-    constexpr std::array<const char*, 4> spritePaths = {{
+    constexpr std::array<const char*, ROOM_CHARACTER_COUNT> spritePaths = {{
         "client/assets/coral.png", "client/assets/honey.png",
         "client/assets/sage.png", "client/assets/mist.png"
     }};
