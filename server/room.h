@@ -85,4 +85,6 @@ int random_charactor(int roomid, int connfd);
 int game_movement(int roomid, int connfd, char *command, int args, MoveResult *res);
 
 int game_init_position(int roomid, int player_id, int *x, int *y);
+
+int game_end_check(int roomid, int *rank_arr);
 #endif

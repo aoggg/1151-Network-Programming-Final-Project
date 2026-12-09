@@ -298,7 +298,8 @@ STATE_CHANGE_TO <state>\n
 | 2 | Select_Character_Countdown | 選角完成後約 2 秒過場。 |
 | 3 | Game_Start_Countdown | 遊戲開始前約 3 秒倒數。 |
 | 4 | Game_Start | 遊戲操作階段，MOVE、PUT_BOMB 在此階段合法。 |
-| 5 | Game_End | 遊戲結束。 |
+| 5 | Game_End_Countdown | 勝負已定，約 3 秒結算過場（見 3.11）。MOVE、PUT_BOMB 不再合法。 |
+| 6 | Game_End | 遊戲結束，進入結算畫面。 |
 
 目前已驗證流程：
 
@@ -310,6 +311,9 @@ STATE_CHANGE_TO <state>\n
 → STATE_CHANGE_TO 3
 → 每位玩家一則 PLAYER <member_id> MOVE_TO <x> <y>（初始位置，見 3.6）
 → STATE_CHANGE_TO 4
+→ ……遊戲進行，剩下 1 人或全員死亡
+→ STATE_CHANGE_TO 5、勝負與名次（見 3.11）
+→ 約 3 秒後 STATE_CHANGE_TO 6
 ~~~
 
 Client 可以自行顯示每秒倒數，但必須等待 Server 的下一個 STATE_CHANGE_TO 才能正式切換階段。
@@ -401,7 +405,7 @@ PLAYER <member_id> DIZZY_RECOVER\n
 BOMB <bomb_id> PUT_AT <x> <y>\n
 ~~~
 
-- bomb_id 是 Server 分配的炸彈編號（0 到 59），不是 member ID。Server 使用目前最小的空編號，炸彈爆炸後編號會被重複使用，所以 Client 收到 EXPLODES_AT 後就應刪除該編號的炸彈。
+- bomb_id 是 Server 分配的炸彈編號（0 到 59），不是 member ID。Server 使用目前最小的空編號，炸彈爆炸後編號會被重複使用，所以 Client 收到 BOMB <bomb_id> EXPLODES 後就應刪除該編號的炸彈。
 - x、y 是炸彈所在格，也就是放置者當下的位置。
 - 炸彈約 5 秒後爆炸（見 3.10）。
 - 放置者可以停在炸彈上，也可以離開；離開後包含放置者在內的所有玩家都不能走進或被推進該格，直到它爆炸。
@@ -415,26 +419,37 @@ BOMB 0 PUT_AT 0 0\n
 
 ### 3.10 炸彈爆炸
 
-炸彈到期時，Server 依序向房內所有 Client 廣播：
+炸彈到期時，Server 對每顆爆炸的炸彈，依序向房內所有 Client 廣播一組訊息：
 
 ~~~text
-BOMB <bomb_id> EXPLODES_AT <x> <y>\n
-[WALL_BREAK_AT <x> <y>\n ...]
+BOMB <bomb_id> EXPLODES\n
+[EXPLODES_AT <x> <y>\n ...]        ┐ 火焰格與被炸掉的牆，兩種訊息混在一起，
+[WALL_BREAK_AT <x> <y>\n ...]      ┘ 依座標排序（先比 x，再比 y）
 [PLAYER <member_id> DIE\n ...]
+BOMB <bomb_id> EXPLODES_END\n
 ~~~
 
-- EXPLODES_AT 一定是第一則，x、y 是炸彈位置；炸彈格隨即變回空地。
-- 之後是這顆炸彈炸掉的每一面可破壞牆，該格變為空地。
-- 最後是被炸死的每位玩家。
-- 同一輪有多顆炸彈爆炸時，依 bomb_id 由小到大，每顆炸彈各自送出上面一組訊息。
+| 訊息 | 意義 |
+|---|---|
+| BOMB \<bomb_id\> EXPLODES | 這顆炸彈開始爆炸，一定是這組的第一則。炸彈格變回空地，Client 應移除該編號的炸彈。 |
+| EXPLODES_AT \<x\> \<y\> | 爆炸火焰經過的一格：炸彈本身那格、空地，或被連鎖引爆的炸彈所在格。 |
+| WALL_BREAK_AT \<x\> \<y\> | 這格的可破壞牆被炸掉，變為空地；火焰也到達這格。 |
+| PLAYER \<member_id\> DIE | 被這顆炸彈炸死的玩家。 |
+| BOMB \<bomb_id\> EXPLODES_END | 這顆炸彈的訊息到此結束，一定是這組的最後一則。 |
+
+- EXPLODES_AT 包含炸彈本身那格，和其他火焰格一起依座標排序。
+- 同一輪有多顆炸彈爆炸時（包含整條連鎖），依 bomb_id 由小到大，每顆炸彈各送一組，各組之間不會交錯。
+- 同一輪中，同一格只會用 EXPLODES_AT 送一次：若某格已出現在較小 bomb_id 那一組，後面的組不會再送這格。
+- EXPLODES_END 是在同一輪緊接著送出，不代表火焰動畫結束的時間點；火焰要顯示多久由 Client 決定。
 
 爆炸範圍：
 
 1. 以炸彈為中心的十字形，上下左右各 2 格，含炸彈本身那格。
 2. 碰到地圖邊界或不可破壞的牆就停止，牆後的格子不受影響。
-3. 碰到可破壞的牆會將其炸掉（WALL_BREAK_AT），且爆炸不會被可破壞的牆擋住，會繼續往後延伸到滿 2 格（牆後的玩家也會被炸到）。
+3. 碰到可破壞的牆會將其炸掉（WALL_BREAK_AT），爆炸也在該格停止，牆後的格子不受影響。
 4. 範圍內所有存活玩家死亡（包含放置者自己）。
-5. 目前沒有連鎖引爆：範圍內的其他炸彈不會提前爆炸。
+5. 連鎖引爆：範圍內若有其他炸彈，該炸彈會在同一輪立即爆炸（不論它原本還剩多久），並以它自己的位置與範圍繼續計算，可一路連鎖下去。
+6. 爆炸經過其他炸彈的格子時不會停止，會繼續延伸到滿 2 格。
 
 死亡後：
 
@@ -442,13 +457,107 @@ BOMB <bomb_id> EXPLODES_AT <x> <y>\n
 - 死亡玩家不參與碰撞，其他玩家可以穿過他所在的格子。
 - 他放在場上的炸彈仍會照常爆炸。
 
-範例：bomb 0 在 (5,2)，下方 (5,3) 為可破壞牆，member 1 站在 (3,2)：
+範例：bomb 0 在 (5,2)，上方 (5,1) 為不可破壞的牆，下方 (5,3) 為可破壞牆，member 1 站在 (3,2)：
 
 ~~~text
-BOMB 0 EXPLODES_AT 5 2\n
+BOMB 0 EXPLODES\n
+EXPLODES_AT 3 2\n
+EXPLODES_AT 4 2\n
+EXPLODES_AT 5 2\n          ← 炸彈本身
 WALL_BREAK_AT 5 3\n
+EXPLODES_AT 6 2\n
+EXPLODES_AT 7 2\n
 PLAYER 1 DIE\n
+BOMB 0 EXPLODES_END\n
 ~~~
+
+連鎖範例：bomb 0 在 (0,0)，bomb 1 在 (2,0)（較晚放置，原本還沒到期），member 1 站在 (4,0)。bomb 0 到期時同一輪送出：
+
+~~~text
+BOMB 0 EXPLODES\n
+EXPLODES_AT 0 0\n          ← bomb 0 本身
+EXPLODES_AT 0 1\n
+EXPLODES_AT 0 2\n
+EXPLODES_AT 1 0\n
+EXPLODES_AT 2 0\n          ← bomb 1 的位置，被連鎖引爆
+BOMB 0 EXPLODES_END\n
+BOMB 1 EXPLODES\n
+EXPLODES_AT 2 1\n
+EXPLODES_AT 2 2\n
+EXPLODES_AT 3 0\n
+EXPLODES_AT 4 0\n
+PLAYER 1 DIE\n
+BOMB 1 EXPLODES_END\n
+~~~
+
+bomb 1 本身 (2,0) 與範圍內的 (1,0)、(0,0) 都已經在 bomb 0 那組送過，所以 bomb 1 那組不會再送這三格。因此 Client 不能假設每組都含有自己炸彈那格，炸彈位置請以 PUT_AT 記錄的為準。
+
+### 3.11 遊戲結束
+
+某一輪處理完所有爆炸（含連鎖）後，若存活玩家 ≤ 1 人，遊戲結束。Server 在該輪的爆炸訊息之後，依序送出：
+
+~~~text
+STATE_CHANGE_TO 5\n
+PLAYER <member_id> WIN\n                    ← 只有一位第 1 名時
+DRAW <n> PLAYER <member_id> ... <member_id>\n  ← n 位並列第 1 名時（n = 2 到 4），member_id 由小到大
+PLAYER 0 RANK <r0> PLAYER 1 RANK <r1> PLAYER 2 RANK <r2> PLAYER 3 RANK <r3>\n
+~~~
+
+WIN 與 DRAW 只會出現其中一則。約 3 秒後：
+
+~~~text
+STATE_CHANGE_TO 6\n
+~~~
+
+名次規則：
+
+- 名次 = 1 + 比你晚死的人數（存活者算最晚）。存活者為第 1 名。
+- 同一輪死亡的玩家名次相同，**包含連鎖爆炸**：被到期炸彈炸死的人和被它連鎖引爆的炸彈炸死的人算同一輪，結果是平手，不是後者獲勝。
+- 名次採「並列後跳號」：例如兩人並列第 1，下一位是第 3 名。
+- RANK 一律列出 member 0 到 3；該位置沒有玩家時名次為 0。
+- 全員在同一輪死亡時，所有人並列第 1，送 DRAW。
+
+結束後：
+
+- MOVE、PUT_BOMB 回覆 ERROR ... INVALID_ROOM_STATE。
+- 場上尚未爆炸的炸彈不會再爆炸，也不會再送爆炸訊息。
+- 結算後回房的流程尚未實作（待定）。
+
+範例一：兩人局，member 0 被自己的炸彈炸死：
+
+~~~text
+BOMB 0 EXPLODES\n
+EXPLODES_AT 0 0\n
+EXPLODES_AT 0 1\n
+EXPLODES_AT 0 2\n
+EXPLODES_AT 1 0\n
+EXPLODES_AT 2 0\n
+PLAYER 0 DIE\n
+BOMB 0 EXPLODES_END\n
+STATE_CHANGE_TO 5\n
+PLAYER 1 WIN\n
+PLAYER 0 RANK 2 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
+STATE_CHANGE_TO 6\n         ← 約 3 秒後
+~~~
+
+範例二：兩人在同一輪死亡（同一顆炸彈，或連鎖的不同炸彈）：
+
+~~~text
+……該輪所有爆炸訊息……
+STATE_CHANGE_TO 5\n
+DRAW 2 PLAYER 0 1\n
+PLAYER 0 RANK 1 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
+~~~
+
+範例三：三人局，member 0 先死，member 1 之後死，member 2 存活：
+
+~~~text
+STATE_CHANGE_TO 5\n
+PLAYER 2 WIN\n
+PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
+~~~
+
+若 member 0、1 在同一輪死亡、member 2 存活，則名次為 2、2、1。
 
 ## 4. 指令解析錯誤
 
@@ -474,6 +583,9 @@ ERROR COMMAND <parse_error>\n
 - STATE_CHANGE_TO 3 之後、STATE_CHANGE_TO 4 之前收到的 MOVE_TO 是初始位置，應直接放置角色。
 - 碰撞時應完整處理 MOVE_TO 與其後所有連續的 HIT_AND_MOVE_TO（共 3 到 5 則），再以 HIT_AND_MOVE_TO 保存每位玩家的最終位置。
 - 收到 HIT_AND_MOVE_TO 的玩家進入暈眩，直到收到該玩家的 DIZZY_RECOVER 為止。
-- 以 bomb_id 管理場上炸彈：收到 PUT_AT 時新增，收到同編號的 EXPLODES_AT 時移除（編號會被重複使用）。
-- 爆炸範圍由 Client 依 3.10 的規則與本地地圖自行計算來播放火焰動畫；牆與玩家狀態以 WALL_BREAK_AT、PLAYER DIE 為準。
+- 以 bomb_id 管理場上炸彈：收到 PUT_AT 時新增，收到同編號的 BOMB ... EXPLODES 時移除（編號會被重複使用）。
+- 爆炸火焰格 = 該組所有 EXPLODES_AT + WALL_BREAK_AT，不需要 Client 自己計算範圍（同一輪重複的格子只會出現在第一組）；牆與玩家狀態以 WALL_BREAK_AT、PLAYER DIE 為準。
+- 一組爆炸訊息從 BOMB ... EXPLODES 開始，到 BOMB ... EXPLODES_END 結束，可以用 EXPLODES_END 判斷這顆炸彈的資料已經收齊。
 - 收到 PLAYER DIE 後，該玩家不能再操作。
+- 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 WIN 或 DRAW 以及一則 RANK 來顯示結果；以 RANK 為準，名次 0 的 member 不顯示。
+- 收到 STATE_CHANGE_TO 6 後進入結算畫面。

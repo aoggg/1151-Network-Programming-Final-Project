@@ -18,6 +18,7 @@
 
 typedef enum {
     Game_SUCCESS = 1,
+    Game_SUCCESS_OTHER_BOMB_EXPLODE = 2,
     Game_ERROR_NO_MORE_BOMB = -35,
     Game_ERROR = -31,
     Game_ERROR_NO_PLAYER = -32,
@@ -54,6 +55,7 @@ typedef struct bomb{
 typedef struct game
 {
     GamePlayer player[4];
+    int rank[4];
     Bomb bomb[maxbomb];
     int player_cnt;
     TileType map[20][20];
@@ -62,15 +64,15 @@ typedef struct game
 
 
 typedef struct{
-    int wall_break[mapLength][mapLength], player_dead[ROOM_MAX_PLAYERS], is_player_dead;
+    int explode_area[mapLength][mapLength], player_dead[ROOM_MAX_PLAYERS], is_player_dead;
     XY bomb_pos;
 }GameExplodeResult;
 
 typedef struct{
-    int is_dizzy_recover, dizzy_recover_arr[ROOM_MAX_PLAYERS];
+    int is_dizzy_recover, dizzy_recover_arr[ROOM_MAX_PLAYERS], player_all_dead, player_win, alive_id;
     int bomb_explode_num, bomb_explode_arr[maxbomb];
     GameExplodeResult bomb_explode_res[maxbomb];
     //skill
 }GameTimeoutResult;
 
-#endif
+#endif 

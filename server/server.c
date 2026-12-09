@@ -23,7 +23,12 @@ typedef enum {
     GAME_BROADCAST_DIZZY_RECOVER, 
     GAME_BROADCAST_WALL_BREAK,
     GAME_BROADCAST_PLAYER_DIE, 
-    GAME_BROADCAST_BOMB_EXPLODE
+    GAME_BROADCAST_BOMB_EXPLODE, 
+    GAME_BROADCAST_BOMB_EXPLODE_END,
+    GAME_BROADCAST_BOMB_EXPLODE_AT,
+    GAME_BROADCAST_PLAYER_WIN, 
+    GAME_BROADCAST_DRAW, 
+    GAME_BROADCAST_RANK
 } GameBroadcastType;
 
 static const char *command_name(ProtocolCommandType type)
@@ -131,7 +136,7 @@ static void broadcast_room_event(int room_id,
 
 static void broadcast_game_event(int room_id,
                                  GameBroadcastType type,
-                                 int actor_id, int value, int extra_value)
+                                 int actor_id, int value, int extra_value, int *extra_arr)
 {
     int fds[PROTOCOL_MAX_MEMBERS];
     // int member_ids[PROTOCOL_MAX_MEMBERS];
@@ -174,7 +179,26 @@ static void broadcast_game_event(int room_id,
         break;
     case GAME_BROADCAST_BOMB_EXPLODE:
         length = protocol_format_bomb_explode(message, sizeof(message),
-                                              actor_id, value, extra_value);
+                                              actor_id);
+        break;
+    case GAME_BROADCAST_BOMB_EXPLODE_END:
+        length = protocol_format_bomb_explode_end(message, sizeof(message),
+                                              actor_id);
+        break;
+    case GAME_BROADCAST_BOMB_EXPLODE_AT:
+        length = protocol_format_bomb_explode_at(message, sizeof(message),
+                                              value, extra_value);
+        break;
+    case GAME_BROADCAST_PLAYER_WIN:
+        length = protocol_format_player_win(message, sizeof(message),
+                                              value);
+        break;
+    case GAME_BROADCAST_DRAW:
+        length = protocol_format_player_draw(message, sizeof(message),
+                                              value, extra_arr);
+        break;
+    case GAME_BROADCAST_RANK:
+        length = protocol_format_rank(message, sizeof(message), extra_arr);
         break;
     }
 
@@ -403,9 +427,9 @@ static void handle_command(ClientSession *sessions, int client_id,
                 if(result == Game_ERROR_HIT){
                     send_ok(session->fd, "MOVE", 0, 0);
                     broadcast_game_event(session->room_id,
-                                GAME_BROADCAST_MOVE, res.mover_id, res.direction_pos.x, res.direction_pos.y);
-                    broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
-                    for(int i  = 0; i < res.affect_num; i++)broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id[i], res.other_pos[i].x, res.other_pos[i].y);
+                                GAME_BROADCAST_MOVE, res.mover_id, res.direction_pos.x, res.direction_pos.y, NULL);
+                    broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
+                    for(int i  = 0; i < res.affect_num; i++)broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id[i], res.other_pos[i].x, res.other_pos[i].y, NULL);
                     return;
                 }
                 else{
@@ -419,7 +443,7 @@ static void handle_command(ClientSession *sessions, int client_id,
             
             send_ok(session->fd, "MOVE", 0, 0);
             broadcast_game_event(session->room_id,
-                                GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+                                GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
             
             return;
         }
@@ -438,7 +462,7 @@ static void handle_command(ClientSession *sessions, int client_id,
             }
             send_ok(session->fd, "PUT_BOMB", 0, 0);
             broadcast_game_event(session->room_id,
-                                GAME_BROADCAST_BOMBPUT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+                                GAME_BROADCAST_BOMBPUT, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
         }                        
     }
 }
@@ -571,7 +595,7 @@ int server_main(Network *net)
                     for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
                         int posx, posy;
                         int result = game_init_position(i, j, &posx, &posy);
-                        if(result > 0) broadcast_game_event(i, GAME_BROADCAST_MOVE, j, posx, posy);
+                        if(result > 0) broadcast_game_event(i, GAME_BROADCAST_MOVE, j, posx, posy, NULL);
                     }
                     break;
                 }    
@@ -593,36 +617,56 @@ int server_main(Network *net)
                     if(res.is_dizzy_recover){
                         for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
                             if(res.dizzy_recover_arr[j])
-                                broadcast_game_event(i, GAME_BROADCAST_DIZZY_RECOVER, j, 0, 0);
+                                broadcast_game_event(i, GAME_BROADCAST_DIZZY_RECOVER, j, 0, 0, NULL);
                         }
                     }
                     //bomb check
                     if(res.bomb_explode_num > 0){
+                        int already_explode[mapLength][mapLength] = {0};
                         for(int k = 0; k < maxbomb; k++){
                             if(res.bomb_explode_arr[k]){
-                                broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE, k, res.bomb_explode_res[k].bomb_pos.x, res.bomb_explode_res[k].bomb_pos.y);
+                                broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE, k, 0, 0, NULL);
                                 for(int x = 0; x < mapLength; x++){
                                     for(int y = 0; y < mapLength; y++){
-                                        if(res.bomb_explode_res[k].wall_break[x][y]){
-                                            broadcast_game_event(i, GAME_BROADCAST_WALL_BREAK, -1, x, y);
+                                        if(res.bomb_explode_res[k].explode_area[x][y] == 2){
+                                            broadcast_game_event(i, GAME_BROADCAST_WALL_BREAK, -1, x, y, NULL);
+                                        }
+                                        if(res.bomb_explode_res[k].explode_area[x][y] == 1){
+                                            if(already_explode[x][y] == 0) broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE_AT, -1, x, y, NULL);
+                                            already_explode[x][y] = 1;
                                         }
                                     }
                                 }
                                 if(res.bomb_explode_res[k].is_player_dead){
                                     for(int idx = 0; idx < ROOM_MAX_PLAYERS; idx++){
                                         if(res.bomb_explode_res[k].player_dead[idx]){
-                                            broadcast_game_event(i, GAME_BROADCAST_PLAYER_DIE, idx, 0, 0);
+                                            broadcast_game_event(i, GAME_BROADCAST_PLAYER_DIE, idx, 0, 0, NULL);
+
                                         }
                                     }
                                 }
+                                broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE_END, k, 0, 0, NULL);
                             }
                         }
 
                     }
+
                     //skill cd check
 
                     //skill lasting check
+                    break;
                 }
+                case Game_End_Countdown:{
+                    int state_result = room_change_state(i);
+                    if (state_result < 0){
+                        fprintf(stderr, "room %d state change failed: %d\n",
+                                i, state_result);
+                        continue;
+                    }
+                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_End, 0);
+
+                    break;
+                }    
                 }
                 //int timeout_result = game_timeout(i);
 
@@ -632,7 +676,43 @@ int server_main(Network *net)
                 fprintf(stderr, "room %d timeout check failed: %d\n",
                         i, timeout_result);
             }
+
+            int rank_arr[4];
+            if(game_end_check(i, rank_arr) == 1){
+                int state_result = room_change_state(i);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            i, state_result);
+                    continue;
+                }
+
+                broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_End_Countdown, 0);
+
+                int winner = -1, is_draw = 0, draw_arr[ROOM_MAX_PLAYERS] = {0};
+                for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                    if(rank_arr[j] == 1){
+                        draw_arr[j] = 1;
+                        is_draw += 1;
+                        if(winner == -1) winner = j;
+                    }
+                }
+                if(is_draw > 1){
+                    int idx = 0;
+                    for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                        if(rank_arr[j] == 1){
+                            draw_arr[idx++] = j;
+                        }
+                    }
+                    broadcast_game_event(i, GAME_BROADCAST_DRAW,  0,is_draw, 0, draw_arr);
+                }
+                else{
+                    broadcast_game_event(i, GAME_BROADCAST_PLAYER_WIN, 0, winner, 0, NULL);
+                }
+                broadcast_game_event(i, GAME_BROADCAST_RANK, 0, 0, 0, rank_arr); 
+
+            }
         }
+
     }
     for (int i = 1; i <= MaxClinet; i++)
         remove_disconnected_session(sessions, i);

@@ -149,15 +149,15 @@ int room_change_state(int roomid)
             room->timeout.tv_sec += 10;
             room->timeout_used = 1;
             break;
-        case Select_Character:
 
-            
+        case Select_Character:            
             if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
                 return ROOM_ERROR_CLOCK;
             room->timeout.tv_sec += 2;
             room->state = Select_Character_Countdown;
             room->timeout_used = 1;
             break;
+
         case Select_Character_Countdown:
             
             if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
@@ -169,18 +169,30 @@ int room_change_state(int roomid)
             for(int i = 0; i < ROOM_MAX_PLAYERS; i++) mem_id[i] = room->player[i].member_id;
             game_init(&(room->game), room->client_cnt, mem_id);
             break;
+
         case Game_Start_Countdown:
             room->state = Game_Start;
             room->timeout_used = 0;
             break;
+
         case Game_Start:
+            if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
+                return ROOM_ERROR_CLOCK;
+            room->timeout.tv_sec += 3;
+            room->state = Game_End_Countdown;
+            room->timeout_used = 1;
+            break;
+
+        case Game_End_Countdown:
             room->state = Game_End;
             room->timeout_used = 0;
             break;
+
         case Game_End:
             room->state = Wait_For_Join;
             room->timeout_used = 0;
             break;
+        
         default:
             return ROOM_ERROR_INVALID_STATE;
     }
@@ -408,6 +420,7 @@ int game_movement(int roomid, int connfd, char *command, int args, MoveResult *r
         return result;
     }
 
+
     return ROOM_ERROR_INVALID_ARGUMENT;
 }
 
@@ -420,5 +433,18 @@ int game_init_position(int roomid, int player_id, int *x, int *y){
     if(room->state != Game_Start_Countdown) return ROOM_ERROR_INVALID_STATE;
 
     result = game_get_position(&(room->game), player_id, x, y);
+    return result;
+}
+
+int game_end_check(int roomid, int *rank_arr){
+    Room *room;
+    int result;
+    
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+    if(room->state != Game_Start) return ROOM_ERROR_INVALID_STATE;
+
+
+    result = game_end(&(room->game), rank_arr);
     return result;
 }

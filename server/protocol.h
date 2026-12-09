@@ -75,5 +75,13 @@ int protocol_format_wall_break(char *output, size_t capacity,
 int protocol_format_player_die(char *output, size_t capacity,
                                 int member_id);
 int protocol_format_bomb_explode(char *output, size_t capacity,
-                                int member_id, int posx, int posy);
+                                int member_id);
+int protocol_format_bomb_explode_at(char *output, size_t capacity, int posx, int posy);
+int protocol_format_bomb_explode_end(char *output, size_t capacity,
+                                int member_id);
+int protocol_format_player_win(char *output, size_t capacity,
+                                int member_id);
+int protocol_format_player_draw(char *output, size_t capacity,
+                                int member_cnt, int *member_arr);
+int protocol_format_rank(char *output, size_t capacity, int *member_arr);
 #endif
