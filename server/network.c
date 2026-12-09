@@ -19,6 +19,13 @@ int network_init(Network *net, int port)
 	servaddr.sin_addr.s_addr = htonl(INADDR_ANY);
 	servaddr.sin_port        = htons(port);
 
+    int opt = 1;
+    if (setsockopt(net -> listen_fd , SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
+        perror("setsockopt(SO_REUSEADDR) failed");
+        close(net -> listen_fd);
+        exit(1);
+    }
+
 	Bind(net -> listen_fd , (SA *) &servaddr, sizeof(servaddr));
 
 	Listen(net -> listen_fd , LISTENQ);
