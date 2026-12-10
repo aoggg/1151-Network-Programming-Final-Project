@@ -420,7 +420,7 @@ int protocol_format_rank(char *output, size_t capacity, int *member_arr)
     if(output == NULL || capacity == 0 || member_arr == NULL)
         return -1;
 
-    written = snprintf(output, capacity, "PLAYER 0 RANK %d PLAYER 1 RANK %d PLAYER 2 RANK %d PLAYER 3 RANK %d\n",member_arr[0], member_arr[1], member_arr[2], member_arr[3]);
+    written = snprintf(output, capacity, "RANKING PLAYER 0 RANK %d PLAYER 1 RANK %d PLAYER 2 RANK %d PLAYER 3 RANK %d\n",member_arr[0], member_arr[1], member_arr[2], member_arr[3]);
 
     
     return finish_format(written, capacity);
