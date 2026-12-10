@@ -263,7 +263,12 @@ RETURN\n
 OK RETURN\n
 ~~~
 
-接著**已經回房的成員**（包含自己）會收到最新的回房名單（見 3.13）。還沒回房的人不會收到。
+接著：
+
+1. **已經回房的成員**（包含自己）收到最新的回房名單 RETURN_MEMBERS（見 3.13）。還沒回房的人不會收到。
+2. **只有剛回房的這個人**會收到其他已 Ready 成員的狀態，每位一則 `PLAYER_READY <member_id> 1`（與 2.2 新加入房間時相同）。
+
+注意：回房期內有人 READY 時，PLAYER_READY 會廣播給房內所有成員（包含還沒回房的人），所以剛回房的人可能已經收過同一則。Client 應把 PLAYER_READY 當成「設定狀態」處理，重複收到不影響結果。
 
 回房後才能 READY（見 2.4）。成員 id 不變。
 
@@ -281,9 +286,10 @@ OK RETURN\n
 ~~~text
 ERROR RETURN NOT_IN_ROOM\n          ← 已被踢出、已離開，或從未在房內
 ERROR RETURN INVALID_ROOM_STATE\n   ← 房間不在等待狀態（例如已開局）
+ERROR RETURN ROOM_ERROR\n           ← 已經回房過（包含回房期以外、本來就在房內的成員）
 ~~~
 
-目前在回房期以外（例如從未玩過的等待房間）或已經回房後再送 RETURN，Server 仍回 OK RETURN，不會報錯。
+已經回房再送 RETURN 目前回 ROOM_ERROR（尚未給專用錯誤碼）。
 
 ## 3. Server 主動訊息
 
@@ -679,10 +685,13 @@ KICK\n
 ~~~text
 member 1 送 RETURN：
   → member 1 收到 OK RETURN、RETURN_MEMBERS 1 1
+member 1 送 READY：
+  → 全員（包含還沒回房的 member 0、2）收到 PLAYER_READY 1 1
 member 2 送 RETURN：
   → member 2 收到 OK RETURN；member 1、2 收到 RETURN_MEMBERS 2 1 2
-member 1、2 各自 READY：
-  → 全員收到 PLAYER_READY 1 1、PLAYER_READY 2 1（member 0 沒 READY，不開局）
+  → member 2 另外收到 PLAYER_READY 1 1（已 Ready 成員的狀態）
+member 2 送 READY：
+  → 全員收到 PLAYER_READY 2 1（member 0 沒回房、沒 READY，不開局）
 回房期結束：
   → member 0 收到 KICK
   → member 1、2 收到 ROOM_MEMBERS 0 2 1 2、STATE_CHANGE_TO 1
