@@ -499,6 +499,8 @@ static void handle_command(ClientSession *sessions, int client_id,
             // broadcast_room_event(session->room_id,
             //                     ROOM_BROADCAST_READY, session->fd, 1, 0);
             broadcast_room_event(session->room_id, ROOM_BROADCAST_RETURN_MEMBERS, -1, 0, 0);
+            share_roomate_status(session->room_id, 1, session->fd, 1);
+
             return;
         }                    
     }

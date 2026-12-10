@@ -552,7 +552,7 @@ int player_return(int roomid, int connfd){
     
     player_index = find_player_index(room, connfd);
     if(player_index < 0) return player_index;
-
+    if(room->player[player_index].return_ready == 1) return ROOM_ERROR_ALREADY_RETURN;
     room->player[player_index].return_ready = 1;
 
     return ROOM_SUCCESS;
