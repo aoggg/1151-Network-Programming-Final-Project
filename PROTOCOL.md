@@ -120,6 +120,8 @@ PLAYER_READY <member_id> 1\n
 
 至少需要兩位玩家，而且所有玩家都 Ready，房間才會進入選角階段。
 
+遊戲結束後的回房期內（見 2.8），還沒送 RETURN 的成員不能 READY；因為他們不能 Ready，只要房內還有人沒回房就不會開局。
+
 可能的錯誤：
 
 ~~~text
@@ -128,6 +130,10 @@ ERROR READY ALREADY_READY\n
 ERROR READY INVALID_ROOM_STATE\n
 ERROR READY ROOM_ERROR\n
 ~~~
+
+| 錯誤碼 | 情況 |
+|---|---|
+| ROOM_ERROR | 目前包含「回房期內尚未 RETURN」的情況（尚未給專用錯誤碼）。 |
 
 ### 2.5 選擇並鎖定角色
 
@@ -243,6 +249,42 @@ ERROR PUT_BOMB MAX_BOMB\n
 | BOMB_EXISTS_HERE | 腳下這格已經有炸彈。 |
 | MAX_BOMB | 整場炸彈數已達上限（60 顆）。 |
 
+### 2.8 結算後回房
+
+~~~text
+RETURN\n
+~~~
+
+不帶參數。遊戲結束（STATE_CHANGE_TO 6）後的 **10 秒回房期**內使用，表示玩家從結算畫面回到房間。
+
+成功：
+
+~~~text
+OK RETURN\n
+~~~
+
+接著**已經回房的成員**（包含自己）會收到最新的回房名單（見 3.13）。還沒回房的人不會收到。
+
+回房後才能 READY（見 2.4）。成員 id 不變。
+
+回房期規則：
+
+1. 進入回房期時，Server 已清空所有人的 Ready、角色與鎖定狀態。
+2. 回房期內 ROOM_JOIN、ROOM_LEAVE 照常可用。新加入的人視為已回房，可以直接 READY。
+3. 所有成員都回房並 READY（至少 2 人）時立刻開局，不必等滿 10 秒。
+4. 回房期結束（約 10 秒）時，還沒回房的人被踢出房間：本人收到 KICK（見 3.13），其他人收到 ROOM_MEMBERS。若留下的人都已 READY 且至少 2 人，接著直接 STATE_CHANGE_TO 1。
+5. 沒有任何人回房時，所有人都被踢出，房間關閉，房號可以重新使用。
+6. 被踢出後不能再用 RETURN；要回同一間房請用 ROOM_JOIN <room_id>，和在大廳加入房間相同（可能拿到不同的 member id，房間滿了或已開局則加入失敗）。
+
+可能的錯誤：
+
+~~~text
+ERROR RETURN NOT_IN_ROOM\n          ← 已被踢出、已離開，或從未在房內
+ERROR RETURN INVALID_ROOM_STATE\n   ← 房間不在等待狀態（例如已開局）
+~~~
+
+目前在回房期以外（例如從未玩過的等待房間）或已經回房後再送 RETURN，Server 仍回 OK RETURN，不會報錯。
+
 ## 3. Server 主動訊息
 
 ### 3.1 操作成功與失敗
@@ -303,13 +345,13 @@ STATE_CHANGE_TO <state>\n
 
 | state | 名稱 | 用途 |
 |---:|---|---|
-| 0 | Wait_For_Join | 等待玩家加入與 Ready。 |
+| 0 | Wait_For_Join | 等待玩家加入與 Ready。遊戲結束後不會送 0，Server 直接以 6 表示回房期開始（見下方說明）。 |
 | 1 | Select_Character | 玩家選角，最長約 10 秒。 |
 | 2 | Select_Character_Countdown | 選角完成後約 2 秒過場。 |
 | 3 | Game_Start_Countdown | 遊戲開始前約 3 秒倒數。 |
 | 4 | Game_Start | 遊戲操作階段，MOVE、PUT_BOMB 在此階段合法。 |
 | 5 | Game_End_Countdown | 勝負已定，約 3 秒結算過場（見 3.11）。MOVE、PUT_BOMB 不再合法。 |
-| 6 | Game_End | 遊戲結束，進入結算畫面。 |
+| 6 | Game_End | 遊戲結束，進入結算畫面並開始 10 秒回房期（見 2.8）。**Server 內部此時已是 Wait_For_Join**，下一次狀態變化是開局的 STATE_CHANGE_TO 1。 |
 
 目前已驗證流程：
 
@@ -323,7 +365,9 @@ STATE_CHANGE_TO <state>\n
 → STATE_CHANGE_TO 4
 → ……遊戲進行，剩下 1 人或全員死亡
 → STATE_CHANGE_TO 5、勝負與名次（見 3.11）
-→ 約 3 秒後 STATE_CHANGE_TO 6
+→ 約 3 秒後 STATE_CHANGE_TO 6（回房期開始）
+→ 各自 RETURN、READY；回房期結束時未回房者收到 KICK
+→ 留下的人全部 READY（至少 2 人）→ STATE_CHANGE_TO 1，進入下一局
 ~~~
 
 Client 可以自行顯示每秒倒數，但必須等待 Server 的下一個 STATE_CHANGE_TO 才能正式切換階段。
@@ -541,7 +585,7 @@ STATE_CHANGE_TO 6\n
 
 - MOVE、PUT_BOMB 回覆 ERROR ... INVALID_ROOM_STATE。
 - 場上尚未爆炸的炸彈不會再爆炸，也不會再送爆炸訊息。
-- 結算後回房的流程尚未實作（待定）。
+- 約 3 秒後 STATE_CHANGE_TO 6，開始 10 秒回房期，回房流程見 2.8。
 
 範例一：兩人局，member 0 被自己的炸彈炸死：
 
@@ -588,7 +632,8 @@ PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 | 0 Wait_For_Join | ROOM_MEMBERS | 與 ROOM_LEAVE 相同。斷線的是房主時，房主轉移給名單中的第一位。 |
 | 1 Select_Character、2 Select_Character_Countdown | ROOM_MEMBERS；若只剩 1 人，接著 STATE_CHANGE_TO 0 | 剩 2 人以上時照常繼續。退回等待狀態的規則見 3.5。 |
 | 3 Game_Start_Countdown、4 Game_Start | ROOM_MEMBERS；若存活者因此 ≤ 1 人，同一輪接著送出遊戲結束訊息（3.11） | 斷線玩家從遊戲中移除：角色不再存在、不參與碰撞、名次為 0。**不會送 PLAYER DIE。** 他放在場上的炸彈仍會照常爆炸。 |
-| 5 Game_End_Countdown、6 Game_End | ROOM_MEMBERS | 已送出的 RANK 不會更新。 |
+| 5 Game_End_Countdown | ROOM_MEMBERS | 已送出的 RANK 不會更新。 |
+| 6 回房期 | ROOM_MEMBERS | 與等待狀態離房相同；若斷線後剩下的人都已回房並 READY（至少 2 人），不會自動開局，需等回房期結束或有人再 READY。 |
 
 其他規則：
 
@@ -607,6 +652,41 @@ STATE_CHANGE_TO 6\n         ← 約 3 秒後
 ~~~
 
 斷線專用訊息（例如 PLAYER <member_id> DISCONNECT）尚在討論，目前未實作。
+
+### 3.13 回房名單與踢出
+
+回房名單（只送給已經回房的成員，每次有人 RETURN 成功時送出）：
+
+~~~text
+RETURN_MEMBERS <count> <member_id...>\n
+~~~
+
+- 列出目前已回房的成員，順序與 ROOM_MEMBERS 相同（房內順序）。
+- 與 ROOM_MEMBERS 不同，**不帶 room_id**。
+- 還沒回房的人收不到這則訊息；完整成員仍以 ROOM_MEMBERS 為準。
+
+踢出通知（只送給被踢的人）：
+
+~~~text
+KICK\n
+~~~
+
+- 回房期結束時仍未 RETURN 的成員會收到，之後不再收到這個房間的任何訊息。
+- Client 可以留在結算畫面，「回房」按鈕改成送 ROOM_JOIN <原本的 room_id>。KICK 不帶房號，Client 需自行記住。
+
+範例：三人局結束，member 1、2 回房，member 0 沒有回房：
+
+~~~text
+member 1 送 RETURN：
+  → member 1 收到 OK RETURN、RETURN_MEMBERS 1 1
+member 2 送 RETURN：
+  → member 2 收到 OK RETURN；member 1、2 收到 RETURN_MEMBERS 2 1 2
+member 1、2 各自 READY：
+  → 全員收到 PLAYER_READY 1 1、PLAYER_READY 2 1（member 0 沒 READY，不開局）
+回房期結束：
+  → member 0 收到 KICK
+  → member 1、2 收到 ROOM_MEMBERS 0 2 1 2、STATE_CHANGE_TO 1
+~~~
 
 ## 4. 指令解析錯誤
 
@@ -637,7 +717,9 @@ ERROR COMMAND <parse_error>\n
 - 一組爆炸訊息從 BOMB ... EXPLODES 開始，到 BOMB ... EXPLODES_END 結束，可以用 EXPLODES_END 判斷這顆炸彈的資料已經收齊。
 - 收到 PLAYER DIE 後，該玩家不能再操作。
 - 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 WIN 或 DRAW 以及一則 RANK 來顯示結果；以 RANK 為準，名次 0 的 member 不顯示。
-- 收到 STATE_CHANGE_TO 6 後進入結算畫面。
+- 收到 STATE_CHANGE_TO 6 後進入結算畫面。按「回房」送 RETURN，收到 OK RETURN 才切到房間畫面；回房後才能 READY。
+- 收到 KICK 後畫面可以不動，「回房」改送 ROOM_JOIN <原本的 room_id>，收到 OK ROOM_JOIN 才切到房間畫面（member id 以回覆為準）。
+- RETURN_MEMBERS 只用來顯示誰已經回房，成員名單仍以 ROOM_MEMBERS 為準。
 - 收到 STATE_CHANGE_TO 0 時，把所有成員的 Ready、角色與鎖定狀態清空（Server 不會逐一廣播 PLAYER_READY ... 0）。
 - 遊戲中收到 ROOM_MEMBERS 時，移除名單中消失的 member 的角色（斷線不會送 PLAYER DIE）。
 - 連線後若收到 SERVER_FULL，表示伺服器已滿，連線會被關閉。

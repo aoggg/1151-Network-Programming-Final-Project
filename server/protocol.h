@@ -24,7 +24,8 @@ typedef enum {
     PROTOCOL_COMMAND_DEAD,
     PROTOCOL_COMMAND_MOVE,
     PROTOCOL_COMMAND_PUT_BOMB, 
-    PROTOCOL_COMMAND_SKILL
+    PROTOCOL_COMMAND_SKILL,
+    PROTOCOL_COMMAND_RETURN
 } ProtocolCommandType;
 
 typedef enum {
@@ -53,6 +54,9 @@ int protocol_format_room_entered(char *output, size_t capacity,
 int protocol_format_error(char *output, size_t capacity,
                           const char *request, const char *error_code);
 int protocol_format_room_members(char *output, size_t capacity,
+                                 int room_id, const int *member_ids,
+                                 size_t member_count);
+int protocol_format_room_return_members(char *output, size_t capacity,
                                  int room_id, const int *member_ids,
                                  size_t member_count);
 int protocol_format_player_ready(char *output, size_t capacity,
@@ -84,4 +88,5 @@ int protocol_format_player_win(char *output, size_t capacity,
 int protocol_format_player_draw(char *output, size_t capacity,
                                 int member_cnt, int *member_arr);
 int protocol_format_rank(char *output, size_t capacity, int *member_arr);
+int protocol_format_kick(char *output, size_t capacity);
 #endif

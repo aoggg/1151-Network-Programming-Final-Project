@@ -170,5 +170,7 @@ void game_disconnect(Game *game, int player_id){
     //     }
     // }
     game->player[player_id].state = not_exist;
+    game->rank[player_id] = 0;
+    return;
 }
 

@@ -10,7 +10,7 @@
  * 5. 定義各階段離線行為、最低開始人數與角色是否允許重複。
  */
 
-#ifndef ROOM_H
+#ifndef ROOM_H 
 #define ROOM_H
 
 #include "unp.h"
@@ -23,6 +23,7 @@ typedef enum {
     ROOM_SUCCESS = 1,
     ROOM_ALL_READY = 2,
     ROOM_ALL_SELECT = 3,
+    ROOM_ALL_RETURN = 4,
     ROOM_ERROR_NOT_FOUND = -1,
     ROOM_ERROR_INVALID_STATE = -2,
     ROOM_ERROR_INVALID_ID = -3,
@@ -36,7 +37,9 @@ typedef enum {
     ROOM_ERROR_NO_SLOT = -11,
     ROOM_ERROR_INVALID_ARGUMENT = -12,
     ROOM_ERROR_ALLOCATION = -13,
-    ROOM_ERROR_ALREADY_READY = -14
+    ROOM_ERROR_ALREADY_READY = -14,
+    ROOM_ERROR_NOT_RETURN = -15,
+    ROOM_ERROR_ALREADY_RETURN = -16
 } RoomResult;
 
 typedef enum {
@@ -45,7 +48,7 @@ typedef enum {
 } RoomTimeoutResult;
 
 typedef struct{
-    int character_id, ready, locked, client_fd, member_id;
+    int character_id, ready, locked, client_fd, member_id, return_ready;
 }Player;
 
 typedef struct{
@@ -70,6 +73,8 @@ int room_get_clients(int roomid, int *output_fds);
 
 int room_get_member_id(int roomid, int connfd);
 
+int room_get_return_member_id(int roomid, int connfd);
+
 int room_get_player_ready(int roomid, int connfd);
 
 int room_get_state(int roomid);
@@ -91,4 +96,12 @@ int game_end_check(int roomid, int *rank_arr);
 void room_disconnect(int roomid, int connfd);
 
 int room_rollback_state(int roomid);
+
+int player_return(int roomid, int connfd);
+
+int kick_player(int roomid, int connfd);
+
+int room_return_end(int roomid);
+
+int room_all_ready(int roomid);
 #endif
