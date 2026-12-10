@@ -53,6 +53,8 @@ int network_client_accept(Network *net){
     }
 
     printf("server full\n");
+    char sendline[MAXLINE] = "SERVER_FULL\n";
+    writen(connfd, sendline, strlen(sendline));
     Close(connfd);
     return -1;
 }

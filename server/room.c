@@ -132,6 +132,58 @@ int room_leave(int roomid, int connfd)
     return ROOM_SUCCESS;
 }
 
+void room_disconnect(int roomid, int connfd){
+    Room *room;
+    int result;
+    int player_index;
+
+    if(connfd < 0) return;
+    result = get_room(roomid, &room);
+    if(result < 0) return;
+    player_index = find_player_index(room, connfd);
+    if(player_index < 0) return;
+    if(room->state == Game_Start || room->state == Game_Start_Countdown)
+        game_disconnect(&(room->game), room->player[player_index].member_id);
+
+    room->client_cnt -= 1;
+    for(int i = player_index; i < ROOM_MAX_PLAYERS - 1; i++)
+        room->player[i] = room->player[i + 1];
+    player_reset(&room->player[ROOM_MAX_PLAYERS - 1]);
+
+    if(room->client_cnt == 0){
+        room_close(roomid);
+    }
+    else if(room->room_owner_fd == connfd){
+        room->room_owner_fd = room->player[0].client_fd;
+    }
+
+
+    return;
+}
+
+int room_rollback_state(int roomid){
+    Room *room;
+    int result;
+
+    result = get_room(roomid, &room);
+    if(result < 0) return result;
+
+    if(room->client_cnt == 1){
+        if(room->state == Select_Character || room->state == Select_Character_Countdown){
+            room->state = Wait_For_Join;
+            room->timeout_used = 0;
+            for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+                room->player[i].character_id = -1;
+                room->player[i].ready = 0;
+                room->player[i].locked = 0;
+            }
+            return ROOM_SUCCESS;
+        }    
+    }
+
+    return -1;
+}
+
 int room_change_state(int roomid)
 {
     Room *room;

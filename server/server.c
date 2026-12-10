@@ -476,12 +476,15 @@ static void remove_disconnected_session(ClientSession *sessions, int client_id)
         return;
     room_id = session->room_id;
     if (room_id >= 0)
-        room_leave(room_id, session->fd);
+        room_disconnect(room_id, session->fd);
     session->fd = -1;
     session->room_id = -1;
     if (room_id >= 0)
         broadcast_room_event(room_id,
                              ROOM_BROADCAST_MEMBERS, -1, 0, 0);
+    if(room_rollback_state(room_id) == 1)
+        broadcast_room_event(room_id,
+                             ROOM_BROADCAST_STATE_CHANGE, 0, Wait_For_Join, 0);
 }
 
 static void synchronize_sessions(Network *net, ClientSession *sessions)

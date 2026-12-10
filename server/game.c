@@ -160,3 +160,15 @@ int game_end(Game *game, int *rank){
     memcpy(rank, game->rank, sizeof(int) * ROOM_MAX_PLAYERS);
     return (player_cnt <= 1);
 }
+
+void game_disconnect(Game *game, int player_id){
+    if(player_id >= 4 || player_id < 0) return;
+    
+    // if(game->player[player_id].state == dead){
+    //     for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+    //         if(game->player[i].state != not_exist && game->player[i].state == dead ) game->rank[i]--;
+    //     }
+    // }
+    game->player[player_id].state = not_exist;
+}
+

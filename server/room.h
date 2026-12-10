@@ -87,4 +87,8 @@ int game_movement(int roomid, int connfd, char *command, int args, MoveResult *r
 int game_init_position(int roomid, int player_id, int *x, int *y);
 
 int game_end_check(int roomid, int *rank_arr);
+
+void room_disconnect(int roomid, int connfd);
+
+int room_rollback_state(int roomid);
 #endif

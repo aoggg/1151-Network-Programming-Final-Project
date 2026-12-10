@@ -17,6 +17,16 @@
 - Client 同時只會位於一間房，因此房內事件不重複攜帶 room ID。
 - 房間狀態、玩家位置與碰撞結果以 Server 訊息為準。
 
+### 1.1 連線上限
+
+Server 同時最多接受 4 個連線。第 5 個連線建立後會收到一行：
+
+~~~text
+SERVER_FULL\n
+~~~
+
+接著 Server 立即關閉該連線。Client 應顯示伺服器已滿，不需要再送任何指令。
+
 ## 2. Client 傳送的指令
 
 ### 2.1 建立房間
@@ -81,7 +91,7 @@ ROOM_LEAVE\n
 OK ROOM_LEAVE <room_id>\n
 ~~~
 
-目前只允許在等待加入階段離房。
+目前只允許在等待加入階段離房。其他階段要離開只能直接斷線，斷線處理見 3.12。
 
 可能的錯誤：
 
@@ -318,6 +328,15 @@ STATE_CHANGE_TO <state>\n
 
 Client 可以自行顯示每秒倒數，但必須等待 Server 的下一個 STATE_CHANGE_TO 才能正式切換階段。
 
+退回等待狀態：在 Select_Character 或 Select_Character_Countdown 時，若有人斷線後房內只剩 1 人，Server 會送出：
+
+~~~text
+ROOM_MEMBERS <room_id> 1 <member_id>\n
+STATE_CHANGE_TO 0\n
+~~~
+
+此時 Server 已把房內所有人的 ready、角色與鎖定狀態清空，但**不會另外廣播 PLAYER_READY <member_id> 0**。Client 收到 STATE_CHANGE_TO 0 時，必須自行把所有成員視為未 Ready、未選角。之後需要所有成員重新 READY 才會再次開局。
+
 進入 Game_Start_Countdown 時，Server 會在 STATE_CHANGE_TO 3 之後廣播每位玩家的初始位置（見 3.6）。地圖仍不會傳送，Client 端需和 Server 使用相同的地圖檔。
 
 ### 3.6 正常移動
@@ -515,6 +534,7 @@ STATE_CHANGE_TO 6\n
 - 同一輪死亡的玩家名次相同，**包含連鎖爆炸**：被到期炸彈炸死的人和被它連鎖引爆的炸彈炸死的人算同一輪，結果是平手，不是後者獲勝。
 - 名次採「並列後跳號」：例如兩人並列第 1，下一位是第 3 名。
 - RANK 一律列出 member 0 到 3；該位置沒有玩家時名次為 0。
+- 遊戲中斷線的玩家（不論斷線前是否已死亡）名次為 0，不列入排名，見 3.12。
 - 全員在同一輪死亡時，所有人並列第 1，送 DRAW。
 
 結束後：
@@ -559,6 +579,35 @@ PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 
 若 member 0、1 在同一輪死亡、member 2 存活，則名次為 2、2、1。
 
+### 3.12 玩家斷線
+
+目前沒有專門的斷線訊息。玩家在任何階段斷線，Server 都會把他移出房間，並向房內剩下的成員廣播新的 ROOM_MEMBERS。Client 以 ROOM_MEMBERS 的名單變化判斷有人離開。
+
+| 斷線時的房間狀態 | 留下的成員收到 | 說明 |
+|---|---|---|
+| 0 Wait_For_Join | ROOM_MEMBERS | 與 ROOM_LEAVE 相同。斷線的是房主時，房主轉移給名單中的第一位。 |
+| 1 Select_Character、2 Select_Character_Countdown | ROOM_MEMBERS；若只剩 1 人，接著 STATE_CHANGE_TO 0 | 剩 2 人以上時照常繼續。退回等待狀態的規則見 3.5。 |
+| 3 Game_Start_Countdown、4 Game_Start | ROOM_MEMBERS；若存活者因此 ≤ 1 人，同一輪接著送出遊戲結束訊息（3.11） | 斷線玩家從遊戲中移除：角色不再存在、不參與碰撞、名次為 0。**不會送 PLAYER DIE。** 他放在場上的炸彈仍會照常爆炸。 |
+| 5 Game_End_Countdown、6 Game_End | ROOM_MEMBERS | 已送出的 RANK 不會更新。 |
+
+其他規則：
+
+- 房內最後一位成員斷線時，房間關閉並釋放，房號可以給新的 ROOM_CREATE 使用。
+- 斷線的玩家不會再收到任何房間訊息；之後連線的新 Client 也不會收到這個房間的訊息。
+- Client 在遊戲中收到 ROOM_MEMBERS 時，應移除名單中已不存在的 member 的角色。
+
+範例：兩人局遊戲中 member 1 斷線，member 0 收到：
+
+~~~text
+ROOM_MEMBERS 0 1 0\n
+STATE_CHANGE_TO 5\n
+PLAYER 0 WIN\n
+PLAYER 0 RANK 1 PLAYER 1 RANK 0 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
+STATE_CHANGE_TO 6\n         ← 約 3 秒後
+~~~
+
+斷線專用訊息（例如 PLAYER <member_id> DISCONNECT）尚在討論，目前未實作。
+
 ## 4. 指令解析錯誤
 
 ~~~text
@@ -589,3 +638,6 @@ ERROR COMMAND <parse_error>\n
 - 收到 PLAYER DIE 後，該玩家不能再操作。
 - 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 WIN 或 DRAW 以及一則 RANK 來顯示結果；以 RANK 為準，名次 0 的 member 不顯示。
 - 收到 STATE_CHANGE_TO 6 後進入結算畫面。
+- 收到 STATE_CHANGE_TO 0 時，把所有成員的 Ready、角色與鎖定狀態清空（Server 不會逐一廣播 PLAYER_READY ... 0）。
+- 遊戲中收到 ROOM_MEMBERS 時，移除名單中消失的 member 的角色（斷線不會送 PLAYER DIE）。
+- 連線後若收到 SERVER_FULL，表示伺服器已滿，連線會被關閉。
