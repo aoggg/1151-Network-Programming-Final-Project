@@ -14,7 +14,8 @@ typedef enum{
     Select_Character_Countdown = 2,
     Game_Start_Countdown = 3,
     Game_Start = 4,
-    Game_End = 5,
+    Game_End_Countdown = 5,
+    Game_End = 6,
     Wait_For_Join = 0
 }State;//ROOM State
 
@@ -64,4 +65,4 @@ typedef struct gameplayer{
 
 #define mapLength 20
 
-#endif
+#endif 

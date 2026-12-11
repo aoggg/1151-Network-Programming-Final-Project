@@ -27,7 +27,10 @@ int game_init(Game *game, int player_cnt, int *playerid){
 
     map_init(game, 0);
     game->player_cnt = player_cnt;
-    for(int i = 0; i < 4; i++) game->player[i].state = not_exist;
+    for(int i = 0; i < 4; i++){
+        game->player[i].state = not_exist;
+        game->rank[i] = 0;
+    }
     for(int i = 0; i < 4; i++){
         if(playerid[i] < 0){
             continue;
@@ -37,7 +40,7 @@ int game_init(Game *game, int player_cnt, int *playerid){
         game->player[playerid[i]].look = down;
         game->player[playerid[i]].state = normal;
         game->player[playerid[i]].pos.x = (game->map_length - 1) * (i % 2);
-        game->player[playerid[i]].pos.y = (game->map_length - 1) * (i / 2);
+        game->player[playerid[i]].pos.y = (game->map_length - 1) * (i / 2);  
    }
 
    for(int i = 0; i < maxbomb; i++) game->bomb[i].used = 0;
@@ -95,23 +98,42 @@ int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now){
             }
         }
     }
-    for(int i = 0; i < maxbomb; i++){
+    int i, dead_now[4] = {0};
+    for(i = 0; i < maxbomb; i++){
         if(game->bomb[i].used){
             if(timespec_reached(now, &(game->bomb[i].timeout))){
-                bomb_explode(game, i, &(res->bomb_explode_res[i]));
+                int ret = bomb_explode(game, i, &(res->bomb_explode_res[i]));
+                if(ret < 0) return ret;
+
                 if(res->bomb_explode_res[i].is_player_dead){
                     for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
                         if(res->bomb_explode_res[i].player_dead[j]){
                             game->player[j].state = dead;
+                            for(int k = 0; k < ROOM_MAX_PLAYERS; k++){
+                                if(game->player[k].state == dead && dead_now[k] == 0) game->rank[k]++;
+                            }
+                            dead_now[j] = 1;
                         }
                     }
                 }
                 res->bomb_explode_arr[i] = 1;
                 res->bomb_explode_num++;
+                if(ret == Game_SUCCESS_OTHER_BOMB_EXPLODE) i = -1;
             }
         }
     }
-    return 1;
+    int player_cnt = ROOM_MAX_PLAYERS;
+    for(int k = 0; k < ROOM_MAX_PLAYERS; k++){
+        if(game->player[k].state == dead || game->player[k].state ==  not_exist)
+            player_cnt--;
+        else res->alive_id = k;
+        
+    }
+    if(player_cnt == 0) res->player_all_dead = 1;
+    else if(player_cnt == 1) res->player_win = 1;
+    
+    
+    return Game_SUCCESS;
 }
 
 int game_get_position(Game *game, int player_id, int *posx, int *posy){
@@ -123,3 +145,32 @@ int game_get_position(Game *game, int player_id, int *posx, int *posy){
 
     return Game_SUCCESS;
 }
+
+int game_end(Game *game, int *rank){
+
+    int player_cnt = ROOM_MAX_PLAYERS;
+    for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+        if(game->player[i].state == dead || game->player[i].state == not_exist) player_cnt--;
+    }
+    if(player_cnt == 1){
+        for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+            if(game->player[i].state != not_exist) game->rank[i]++;
+        }
+    }
+    memcpy(rank, game->rank, sizeof(int) * ROOM_MAX_PLAYERS);
+    return (player_cnt <= 1);
+}
+
+void game_disconnect(Game *game, int player_id){
+    if(player_id >= 4 || player_id < 0) return;
+    
+    // if(game->player[player_id].state == dead){
+    //     for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+    //         if(game->player[i].state != not_exist && game->player[i].state == dead ) game->rank[i]--;
+    //     }
+    // }
+    game->player[player_id].state = not_exist;
+    game->rank[player_id] = 0;
+    return;
+}
+

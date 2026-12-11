@@ -103,6 +103,13 @@ ProtocolParseResult protocol_parse(char *message, size_t length,
         command->type = PROTOCOL_COMMAND_PUT_BOMB;
         return PROTOCOL_PARSE_OK;
     }
+
+    if (strcmp(name, "RETURN") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_RETURN;
+        return PROTOCOL_PARSE_OK;
+    }
     return PROTOCOL_PARSE_UNKNOWN_COMMAND;
 }
 
@@ -188,6 +195,40 @@ int protocol_format_room_members(char *output, size_t capacity,
     return (int)(used + (size_t)written);
 }
 
+int protocol_format_room_return_members(char *output, size_t capacity,
+                                 int room_id, const int *member_ids,
+                                 size_t member_count)
+{
+    size_t used;
+    int written;
+
+    if (output == NULL || capacity == 0 || member_ids == NULL ||
+        member_count > PROTOCOL_MAX_MEMBERS)
+        return -1;
+    
+    size_t ret_cnt = member_count;
+    for (size_t i = 0; i < member_count; i++) {
+        if(member_ids[i] == -1) ret_cnt--;
+    }
+
+    written = snprintf(output, capacity, "RETURN_MEMBERS %zu", ret_cnt);
+    if (written < 0 || (size_t)written >= capacity)
+        return -1;
+    used = (size_t)written;
+    for (size_t i = 0; i < member_count; i++) {
+        if(member_ids[i] == -1) continue;
+        written = snprintf(output + used, capacity - used, " %d", member_ids[i]);
+        if (written < 0 || (size_t)written >= capacity - used)
+            return -1;
+        used += (size_t)written;
+    }
+    written = snprintf(output + used, capacity - used, "\n");
+    if (written < 0 || (size_t)written >= capacity - used)
+        return -1;
+    return (int)(used + (size_t)written);
+}
+
+
 int protocol_format_player_ready(char *output, size_t capacity,
                                  int member_id, int ready)
 {
@@ -252,14 +293,37 @@ int protocol_format_bomb_put(char *output, size_t capacity,
 }
 
 int protocol_format_bomb_explode(char *output, size_t capacity,
-                                int member_id, int posx, int posy)
+                                int member_id)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 )
+        return -1;
+    written = snprintf(output, capacity, "BOMB %d EXPLODES\n",
+                       member_id);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_bomb_explode_end(char *output, size_t capacity,
+                                int member_id)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 )
+        return -1;
+    written = snprintf(output, capacity, "BOMB %d EXPLODES_END\n",
+                       member_id);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_bomb_explode_at(char *output, size_t capacity, int posx, int posy)
 {
     int written;
 
     if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
         return -1;
-    written = snprintf(output, capacity, "BOMB %d EXPLODES_AT %d %d\n",
-                       member_id, posx, posy);
+    written = snprintf(output, capacity, "EXPLODES_AT %d %d\n",
+                       posx, posy);
     return finish_format(written, capacity);
 }
 
@@ -309,5 +373,68 @@ int protocol_format_player_die(char *output, size_t capacity,
         return -1;
     written = snprintf(output, capacity, "PLAYER %d DIE\n",
                        member_id);
+    return finish_format(written, capacity);
+}
+
+
+int protocol_format_player_win(char *output, size_t capacity,
+                                int member_id)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "PLAYER %d WIN\n",
+                       member_id);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_player_draw(char *output, size_t capacity,
+                                int member_cnt, int *member_arr)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || member_cnt <= 0 || member_cnt > 4 || member_arr == NULL)
+        return -1;
+
+    switch(member_cnt){
+        case 2:
+            written = snprintf(output, capacity, "DRAW %d PLAYER %d %d\n",member_cnt, member_arr[0], member_arr[1]);
+            break;
+        case 3:
+            written = snprintf(output, capacity, "DRAW %d PLAYER %d %d %d\n",member_cnt, member_arr[0], member_arr[1], member_arr[2]);
+            break;
+        case 4:
+            written = snprintf(output, capacity, "DRAW %d PLAYER %d %d %d %d\n",member_cnt, member_arr[0], member_arr[1], member_arr[2], member_arr[3]);
+            break;
+            
+    }
+
+    return finish_format(written, capacity);
+}
+
+int protocol_format_rank(char *output, size_t capacity, int *member_arr)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || member_arr == NULL)
+        return -1;
+
+    written = snprintf(output, capacity, "RANKING PLAYER 0 RANK %d PLAYER 1 RANK %d PLAYER 2 RANK %d PLAYER 3 RANK %d\n",member_arr[0], member_arr[1], member_arr[2], member_arr[3]);
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_kick(char *output, size_t capacity)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+
+    written = snprintf(output, capacity, "KICK\n");
+
+    
     return finish_format(written, capacity);
 }

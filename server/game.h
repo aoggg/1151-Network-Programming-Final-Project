@@ -31,4 +31,8 @@ int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now);
 
 int game_get_position(Game *game, int player_id, int *posx, int *posy);
 
+int game_end(Game *game, int *rank);
+
+void game_disconnect(Game *game, int player_id);
+
 #endif

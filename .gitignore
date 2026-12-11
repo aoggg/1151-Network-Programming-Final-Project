@@ -1,5 +1,6 @@
 /unpv13e/
 /NP 1012.md
+/room_rule.md
 # Server build artifacts
 /server/*.o
 /server/server

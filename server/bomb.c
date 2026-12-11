@@ -54,14 +54,15 @@ int bomb_explode(Game *game, int bomb_id, GameExplodeResult *res){
     res->bomb_pos.y = game->bomb[bomb_id].pos.y;
     
     int explode_radius = 2;
-    if(map_wall_destory(game, game->bomb[bomb_id].pos) == 1){
-        res->wall_break[game->bomb[bomb_id].pos.x][game->bomb[bomb_id].pos.y] = 1;
-    }
+    
+    res->explode_area[game->bomb[bomb_id].pos.x][game->bomb[bomb_id].pos.y] = 1;
+
     int ret = player_in_explode(game, game->bomb[bomb_id].pos);
     if(ret != -1){
         res->player_dead[ret] = 1;
         res->is_player_dead = 1;
     }
+    int other_bomb = 0;
     for(int i = 0; i < 4; i++){
         for(int j = 1; j <= explode_radius; j++){
             XY temp;
@@ -76,8 +77,21 @@ int bomb_explode(Game *game, int bomb_id, GameExplodeResult *res){
             if(map_return_type(game, temp) == wall){
                 break;
             }
+            
             if(map_wall_destory(game, temp) == 1){
-                res->wall_break[temp.x][temp.y] = 1;
+                res->explode_area[temp.x][temp.y] = 2;
+                break;
+            }
+            else res->explode_area[temp.x][temp.y] = 1;
+            if(map_return_type(game, temp) ==  bomb){
+                other_bomb = 1;
+                for(int k = 0; k < maxbomb; k++){
+                    if(!game->bomb[k].used) continue;
+                    if(game->bomb[k].pos.x == temp.x && game->bomb[k].pos.y == temp.y){
+                        game->bomb[k].timeout.tv_nsec = 0;
+                        game->bomb[k].timeout.tv_sec = 0;
+                    }
+                }
             }
             int ret = player_in_explode(game, temp);
             if(ret != -1){
@@ -89,5 +103,6 @@ int bomb_explode(Game *game, int bomb_id, GameExplodeResult *res){
     game->map[game->bomb[bomb_id].pos.x][game->bomb[bomb_id].pos.y] = road;
     game->bomb[bomb_id].used = 0;
     game->player[game->bomb[bomb_id].owner].bomb_used -=1;
-    return Game_SUCCESS;
+    if(!other_bomb) return Game_SUCCESS;
+    else return Game_SUCCESS_OTHER_BOMB_EXPLODE;
 }

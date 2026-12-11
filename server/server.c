@@ -12,7 +12,8 @@ typedef enum {
     ROOM_BROADCAST_MEMBERS,
     ROOM_BROADCAST_READY,
     ROOM_BROADCAST_SELECTED, 
-    ROOM_BROADCAST_STATE_CHANGE 
+    ROOM_BROADCAST_STATE_CHANGE, 
+    ROOM_BROADCAST_RETURN_MEMBERS
 } RoomBroadcastType;
 
 typedef enum {
@@ -23,7 +24,12 @@ typedef enum {
     GAME_BROADCAST_DIZZY_RECOVER, 
     GAME_BROADCAST_WALL_BREAK,
     GAME_BROADCAST_PLAYER_DIE, 
-    GAME_BROADCAST_BOMB_EXPLODE
+    GAME_BROADCAST_BOMB_EXPLODE, 
+    GAME_BROADCAST_BOMB_EXPLODE_END,
+    GAME_BROADCAST_BOMB_EXPLODE_AT,
+    GAME_BROADCAST_PLAYER_WIN, 
+    GAME_BROADCAST_DRAW, 
+    GAME_BROADCAST_RANK
 } GameBroadcastType;
 
 static const char *command_name(ProtocolCommandType type)
@@ -93,8 +99,10 @@ static void broadcast_room_event(int room_id,
 
     if (member_count < 0)
         return;
-    for (int i = 0; i < member_count; i++)
-        member_ids[i] = room_get_member_id(room_id, fds[i]);
+    for (int i = 0; i < member_count; i++){
+        if(type != ROOM_BROADCAST_RETURN_MEMBERS) member_ids[i] = room_get_member_id(room_id, fds[i]);
+        else member_ids[i] = room_get_return_member_id(room_id, fds[i]);
+    }
     if (actor_fd >= 0)
         actor_id = room_get_member_id(room_id, actor_fd);
 
@@ -118,6 +126,11 @@ static void broadcast_room_event(int room_id,
     case ROOM_BROADCAST_STATE_CHANGE:
         length = protocol_format_player_change_state(message, sizeof(message), value);
         break;
+    case ROOM_BROADCAST_RETURN_MEMBERS:
+        length = protocol_format_room_return_members(message, sizeof(message), room_id,
+                                              member_ids,
+                                              (size_t)member_count);
+        break;
     }
 
     if (length < 0) {
@@ -125,13 +138,16 @@ static void broadcast_room_event(int room_id,
                 room_id, type);
         return;
     }
-    for (int i = 0; i < member_count; i++)
+
+    for (int i = 0; i < member_count; i++){
+        if(type == ROOM_BROADCAST_RETURN_MEMBERS && member_ids[i] == -1) continue;
         send_message(fds[i], message, (size_t)length);
+    }
 }
 
 static void broadcast_game_event(int room_id,
                                  GameBroadcastType type,
-                                 int actor_id, int value, int extra_value)
+                                 int actor_id, int value, int extra_value, int *extra_arr)
 {
     int fds[PROTOCOL_MAX_MEMBERS];
     // int member_ids[PROTOCOL_MAX_MEMBERS];
@@ -174,7 +190,26 @@ static void broadcast_game_event(int room_id,
         break;
     case GAME_BROADCAST_BOMB_EXPLODE:
         length = protocol_format_bomb_explode(message, sizeof(message),
-                                              actor_id, value, extra_value);
+                                              actor_id);
+        break;
+    case GAME_BROADCAST_BOMB_EXPLODE_END:
+        length = protocol_format_bomb_explode_end(message, sizeof(message),
+                                              actor_id);
+        break;
+    case GAME_BROADCAST_BOMB_EXPLODE_AT:
+        length = protocol_format_bomb_explode_at(message, sizeof(message),
+                                              value, extra_value);
+        break;
+    case GAME_BROADCAST_PLAYER_WIN:
+        length = protocol_format_player_win(message, sizeof(message),
+                                              value);
+        break;
+    case GAME_BROADCAST_DRAW:
+        length = protocol_format_player_draw(message, sizeof(message),
+                                              value, extra_arr);
+        break;
+    case GAME_BROADCAST_RANK:
+        length = protocol_format_rank(message, sizeof(message), extra_arr);
         break;
     }
 
@@ -214,6 +249,10 @@ static void send_room_entered(int fd, int room_id, int member_id, const char *co
     if (length >= 0)
         send_message(fd, message, (size_t)length);
 }
+
+// static int send_member_return(int fd, int room_id, int member_id, const char *command){
+
+// }
 
 static int require_room_membership(ClientSession *session,
                                    const char *request, int must_be_in_room)
@@ -353,7 +392,8 @@ static void handle_command(ClientSession *sessions, int client_id,
             send_ok(session->fd, "READY", 0, 0);
             broadcast_room_event(session->room_id,
                                 ROOM_BROADCAST_READY, session->fd, 1, 0);
-        
+
+            result = room_all_ready(session->room_id);
             if(result == ROOM_ALL_READY){
                 int state_result = room_change_state(session->room_id);
                     if (state_result < 0){
@@ -363,6 +403,11 @@ static void handle_command(ClientSession *sessions, int client_id,
                     }
                 broadcast_room_event(session->room_id,
                                     ROOM_BROADCAST_STATE_CHANGE, session->fd, Select_Character, 0);
+            }
+            else if (result < 0) {
+                fprintf(stderr, "room %d state error\n",
+                                session->room_id);
+                return;
             }
 
             return;
@@ -403,9 +448,9 @@ static void handle_command(ClientSession *sessions, int client_id,
                 if(result == Game_ERROR_HIT){
                     send_ok(session->fd, "MOVE", 0, 0);
                     broadcast_game_event(session->room_id,
-                                GAME_BROADCAST_MOVE, res.mover_id, res.direction_pos.x, res.direction_pos.y);
-                    broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
-                    for(int i  = 0; i < res.affect_num; i++)broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id[i], res.other_pos[i].x, res.other_pos[i].y);
+                                GAME_BROADCAST_MOVE, res.mover_id, res.direction_pos.x, res.direction_pos.y, NULL);
+                    broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
+                    for(int i  = 0; i < res.affect_num; i++)broadcast_game_event(session->room_id, GAME_BROADCAST_PLAYER_HIT, res.other_id[i], res.other_pos[i].x, res.other_pos[i].y, NULL);
                     return;
                 }
                 else{
@@ -419,7 +464,7 @@ static void handle_command(ClientSession *sessions, int client_id,
             
             send_ok(session->fd, "MOVE", 0, 0);
             broadcast_game_event(session->room_id,
-                                GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y);
+                                GAME_BROADCAST_MOVE, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
             
             return;
         }
@@ -438,8 +483,26 @@ static void handle_command(ClientSession *sessions, int client_id,
             }
             send_ok(session->fd, "PUT_BOMB", 0, 0);
             broadcast_game_event(session->room_id,
-                                GAME_BROADCAST_BOMBPUT, res.mover_id, res.mover_pos.x, res.mover_pos.y);
-        }                        
+                                GAME_BROADCAST_BOMBPUT, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
+            return;
+        }    
+        case PROTOCOL_COMMAND_RETURN:{
+            if (!require_room_membership(session, "RETURN", 1))
+                return;
+            result = player_return(session->room_id, session->fd);
+            if (result < 0) {
+                send_error(session->fd, "RETURN", room_error(result, "RETURN"));
+                return;
+            }
+            
+            send_ok(session->fd, "RETURN", 0, 0);
+            // broadcast_room_event(session->room_id,
+            //                     ROOM_BROADCAST_READY, session->fd, 1, 0);
+            broadcast_room_event(session->room_id, ROOM_BROADCAST_RETURN_MEMBERS, -1, 0, 0);
+            share_roomate_status(session->room_id, 1, session->fd, 1);
+
+            return;
+        }                    
     }
 }
 
@@ -452,12 +515,15 @@ static void remove_disconnected_session(ClientSession *sessions, int client_id)
         return;
     room_id = session->room_id;
     if (room_id >= 0)
-        room_leave(room_id, session->fd);
+        room_disconnect(room_id, session->fd);
     session->fd = -1;
     session->room_id = -1;
     if (room_id >= 0)
         broadcast_room_event(room_id,
                              ROOM_BROADCAST_MEMBERS, -1, 0, 0);
+    if(room_rollback_state(room_id) == 1)
+        broadcast_room_event(room_id,
+                             ROOM_BROADCAST_STATE_CHANGE, 0, Wait_For_Join, 0);
 }
 
 static void synchronize_sessions(Network *net, ClientSession *sessions)
@@ -473,6 +539,218 @@ static void synchronize_sessions(Network *net, ClientSession *sessions)
             printf("client slot %d mapped to fd %d\n", i, current_fd);
         }
     }
+}
+
+static void timeout_check(ClientSession *sessions){
+    for (int i = 0; i < Max_room; i++) {
+        
+        GameTimeoutResult res; 
+        memset(&res, 0, sizeof(res));
+        res.is_dizzy_recover = 0;
+
+        int timeout_result = room_timeout(i, &res);
+
+        if (timeout_result == ROOM_TIMEOUT_EXPIRED) {
+            int state = room_get_state(i);
+            if(state < 0) continue;
+            switch (state)
+            {
+            case Wait_For_Join:{
+                int fds[PROTOCOL_MAX_MEMBERS];
+                int member_count = room_get_clients(i, fds);
+                int flag = 0;
+                for(int j = member_count - 1; j >= 0; j--){
+                    if(fds[j] == -1) continue;
+                    int result = kick_player(i, fds[j]);
+                    if (result < 0 && result != ROOM_ERROR_ALREADY_RETURN) {
+                        fprintf(stderr, "player kick failed: %d\n",
+                                result);
+                        flag = 1;
+                        continue;
+                    }
+                    else if(result == ROOM_ERROR_ALREADY_RETURN) continue;
+                    for(int k = 1; k <= MaxClinet; k++){
+                        if(sessions[k].fd == fds[j]){
+                            sessions[k].room_id = -1;
+                            break;
+                        }
+                    }
+                    char message[BufferSize];
+                    int length = protocol_format_kick(message, sizeof(message));
+                    send_message(fds[j], message, (size_t)length);
+                }
+                if(flag == 0){
+                    room_return_end(i);
+                    broadcast_room_event(i, ROOM_BROADCAST_MEMBERS, -1, 0, 0);
+                    if(room_all_ready(i) == ROOM_ALL_READY){
+                        int state_result = room_change_state(i);
+                        if (state_result < 0){
+                            fprintf(stderr, "room %d state change failed: %d\n",
+                                    i, state_result);
+                            continue;
+                        }
+                        broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Select_Character, 0);
+
+                    }
+                }
+                break;
+            }
+            case Select_Character:{
+                int fds[PROTOCOL_MAX_MEMBERS];
+                int member_count = room_get_clients(i, fds);
+                int flag = 0;
+                for(int j = 0; j < member_count; j++){
+                    int result = random_charactor(i, fds[j]);
+                    if (result < 0 && result != ROOM_ERROR_ALREADY_LOCKED) {
+                        fprintf(stderr, "character select failed: %d\n",
+                                result);
+                        flag = 1;
+                        break;
+                    }
+                    else if(result == ROOM_ERROR_ALREADY_LOCKED) continue;
+                    broadcast_room_event(i,
+                                        ROOM_BROADCAST_SELECTED, fds[j], result, 1);
+                }
+                if(flag)  break;
+                int state_result = room_change_state(i);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            i, state_result);
+                    continue;
+                }
+                broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Select_Character_Countdown, 0);
+            
+                break;
+            }
+            case Select_Character_Countdown:{
+                int state_result = room_change_state(i);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            i, state_result);
+                    continue;
+                }
+                broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start_Countdown, 0);
+                for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                    int posx, posy;
+                    int result = game_init_position(i, j, &posx, &posy);
+                    if(result > 0) broadcast_game_event(i, GAME_BROADCAST_MOVE, j, posx, posy, NULL);
+                }
+                break;
+            }    
+            case Game_Start_Countdown:{
+                int state_result = room_change_state(i);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            i, state_result);
+                    continue;
+                }
+                broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start, 0);
+
+                break;
+            }    
+            default:
+                break;
+            case Game_Start:{
+                //dizzy return check
+                if(res.is_dizzy_recover){
+                    for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                        if(res.dizzy_recover_arr[j])
+                            broadcast_game_event(i, GAME_BROADCAST_DIZZY_RECOVER, j, 0, 0, NULL);
+                    }
+                }
+                //bomb check
+                if(res.bomb_explode_num > 0){
+                    int already_explode[mapLength][mapLength] = {0};
+                    for(int k = 0; k < maxbomb; k++){
+                        if(res.bomb_explode_arr[k]){
+                            broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE, k, 0, 0, NULL);
+                            for(int x = 0; x < mapLength; x++){
+                                for(int y = 0; y < mapLength; y++){
+                                    if(res.bomb_explode_res[k].explode_area[x][y] == 2){
+                                        broadcast_game_event(i, GAME_BROADCAST_WALL_BREAK, -1, x, y, NULL);
+                                    }
+                                    if(res.bomb_explode_res[k].explode_area[x][y] == 1){
+                                        if(already_explode[x][y] == 0) broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE_AT, -1, x, y, NULL);
+                                        already_explode[x][y] = 1;
+                                    }
+                                }
+                            }
+                            if(res.bomb_explode_res[k].is_player_dead){
+                                for(int idx = 0; idx < ROOM_MAX_PLAYERS; idx++){
+                                    if(res.bomb_explode_res[k].player_dead[idx]){
+                                        broadcast_game_event(i, GAME_BROADCAST_PLAYER_DIE, idx, 0, 0, NULL);
+
+                                    }
+                                }
+                            }
+                            broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE_END, k, 0, 0, NULL);
+                        }
+                    }
+
+                }
+
+                //skill cd check
+
+                //skill lasting check
+                break;
+            }
+            case Game_End_Countdown:{
+                int state_result = room_change_state(i);
+                if (state_result < 0){
+                    fprintf(stderr, "room %d state change failed: %d\n",
+                            i, state_result);
+                    continue;
+                }
+                broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_End, 0);
+
+                break;
+            }    
+            }
+            //int timeout_result = game_timeout(i);
+
+        }
+        else if (timeout_result < 0 &&
+                    timeout_result != ROOM_ERROR_NOT_FOUND) {
+            fprintf(stderr, "room %d timeout check failed: %d\n",
+                    i, timeout_result);
+        }
+
+        int rank_arr[4];
+        if(game_end_check(i, rank_arr) == 1){
+            int state_result = room_change_state(i);
+            if (state_result < 0){
+                fprintf(stderr, "room %d state change failed: %d\n",
+                        i, state_result);
+                continue;
+            }
+
+            broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_End_Countdown, 0);
+
+            int winner = -1, is_draw = 0, draw_arr[ROOM_MAX_PLAYERS] = {0};
+            for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                if(rank_arr[j] == 1){
+                    draw_arr[j] = 1;
+                    is_draw += 1;
+                    if(winner == -1) winner = j;
+                }
+            }
+            if(is_draw > 1){
+                int idx = 0;
+                for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
+                    if(rank_arr[j] == 1){
+                        draw_arr[idx++] = j;
+                    }
+                }
+                broadcast_game_event(i, GAME_BROADCAST_DRAW,  0,is_draw, 0, draw_arr);
+            }
+            else{
+                broadcast_game_event(i, GAME_BROADCAST_PLAYER_WIN, 0, winner, 0, NULL);
+            }
+            broadcast_game_event(i, GAME_BROADCAST_RANK, 0, 0, 0, rank_arr); 
+
+        }
+    }
+    return;
 }
 
 int server_main(Network *net)
@@ -520,121 +798,12 @@ int server_main(Network *net)
                 handle_command(sessions, i, &command);
             }
         }
-        for (int i = 0; i < Max_room; i++) {
-            
-            GameTimeoutResult res; 
-            memset(&res, 0, sizeof(res));
-            res.is_dizzy_recover = 0;
 
-            int timeout_result = room_timeout(i, &res);
-
-            if (timeout_result == ROOM_TIMEOUT_EXPIRED) {
-                int state = room_get_state(i);
-                if(state < 0) continue;
-                switch (state)
-                {
-                case Select_Character:{
-                    int fds[PROTOCOL_MAX_MEMBERS];
-                    int member_count = room_get_clients(i, fds);
-                    int flag = 0;
-                    for(int j = 0; j < member_count; j++){
-                        int result = random_charactor(i, fds[j]);
-                        if (result < 0 && result != ROOM_ERROR_ALREADY_LOCKED) {
-                            fprintf(stderr, "character select failed: %d\n",
-                                    result);
-                            flag = 1;
-                            break;
-                        }
-                        else if(result == ROOM_ERROR_ALREADY_LOCKED) continue;
-                        broadcast_room_event(i,
-                                            ROOM_BROADCAST_SELECTED, fds[j], result, 1);
-                    }
-                    if(flag)  break;
-                    int state_result = room_change_state(i);
-                    if (state_result < 0){
-                        fprintf(stderr, "room %d state change failed: %d\n",
-                                i, state_result);
-                        continue;
-                    }
-                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Select_Character_Countdown, 0);
-                
-                    break;
-                }
-                case Select_Character_Countdown:{
-                    int state_result = room_change_state(i);
-                    if (state_result < 0){
-                        fprintf(stderr, "room %d state change failed: %d\n",
-                                i, state_result);
-                        continue;
-                    }
-                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start_Countdown, 0);
-                    for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
-                        int posx, posy;
-                        int result = game_init_position(i, j, &posx, &posy);
-                        if(result > 0) broadcast_game_event(i, GAME_BROADCAST_MOVE, j, posx, posy);
-                    }
-                    break;
-                }    
-                case Game_Start_Countdown:{
-                    int state_result = room_change_state(i);
-                    if (state_result < 0){
-                        fprintf(stderr, "room %d state change failed: %d\n",
-                                i, state_result);
-                        continue;
-                    }
-                    broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start, 0);
-
-                    break;
-                }    
-                default:
-                    break;
-                case Game_Start:{
-                    //dizzy return check
-                    if(res.is_dizzy_recover){
-                        for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
-                            if(res.dizzy_recover_arr[j])
-                                broadcast_game_event(i, GAME_BROADCAST_DIZZY_RECOVER, j, 0, 0);
-                        }
-                    }
-                    //bomb check
-                    if(res.bomb_explode_num > 0){
-                        for(int k = 0; k < maxbomb; k++){
-                            if(res.bomb_explode_arr[k]){
-                                broadcast_game_event(i, GAME_BROADCAST_BOMB_EXPLODE, k, res.bomb_explode_res[k].bomb_pos.x, res.bomb_explode_res[k].bomb_pos.y);
-                                for(int x = 0; x < mapLength; x++){
-                                    for(int y = 0; y < mapLength; y++){
-                                        if(res.bomb_explode_res[k].wall_break[x][y]){
-                                            broadcast_game_event(i, GAME_BROADCAST_WALL_BREAK, -1, x, y);
-                                        }
-                                    }
-                                }
-                                if(res.bomb_explode_res[k].is_player_dead){
-                                    for(int idx = 0; idx < ROOM_MAX_PLAYERS; idx++){
-                                        if(res.bomb_explode_res[k].player_dead[idx]){
-                                            broadcast_game_event(i, GAME_BROADCAST_PLAYER_DIE, idx, 0, 0);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                    }
-                    //skill cd check
-
-                    //skill lasting check
-                }
-                }
-                //int timeout_result = game_timeout(i);
-
-            }
-            else if (timeout_result < 0 &&
-                     timeout_result != ROOM_ERROR_NOT_FOUND) {
-                fprintf(stderr, "room %d timeout check failed: %d\n",
-                        i, timeout_result);
-            }
-        }
+        timeout_check(sessions);
     }
     for (int i = 1; i <= MaxClinet; i++)
         remove_disconnected_session(sessions, i);
     return 0;
 }
+
+
