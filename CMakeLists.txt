@@ -9,6 +9,7 @@ set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/raylib)
 
 add_library(client_ui STATIC
+    client/ui/gui_main.cpp
     client/ui/src/button.cpp
     client/ui/src/input_box.cpp
     client/ui/src/player_card.cpp
@@ -27,8 +28,34 @@ add_executable(gui_preview client/ui/preview.cpp)
 target_link_libraries(gui_preview PRIVATE client_ui)
 
 # GUI-only offline harness. Network integration is owned by the C client author.
-add_executable(gui_client EXCLUDE_FROM_ALL client/ui/gui_main.cpp)
+add_executable(gui_client EXCLUDE_FROM_ALL client/ui/gui_demo.cpp)
 target_link_libraries(gui_client PRIVATE client_ui)
+
+add_executable(connected_client EXCLUDE_FROM_ALL
+    client/src/main.c
+    client/src/client_gui.c
+    client/src/client_state.c
+    client/src/game_protocol.c
+    client/src/network.c
+    client/src/output.c
+    client/src/protocol.c
+)
+target_include_directories(connected_client PRIVATE client/include unpv13e/lib)
+target_compile_definitions(connected_client PRIVATE
+    MAP_PATH="${CMAKE_CURRENT_SOURCE_DIR}/maps/arena.txt"
+)
+target_compile_options(connected_client PRIVATE
+    "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wall;-Wextra>"
+)
+target_link_libraries(connected_client PRIVATE client_ui "${CMAKE_CURRENT_SOURCE_DIR}/unpv13e/libunp.a")
+
+# Preserve the executable path used by client/Makefile.
+add_custom_target(client_main
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:connected_client>" "${CMAKE_CURRENT_SOURCE_DIR}/client/main"
+    DEPENDS connected_client
+    VERBATIM
+)
 
 add_executable(gui_game_test EXCLUDE_FROM_ALL tests/test_gui_game.cpp)
 target_link_libraries(gui_game_test PRIVATE client_ui)

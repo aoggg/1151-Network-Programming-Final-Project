@@ -106,7 +106,7 @@ Server 的 `player_move`／`move` 目前驗證階段、玩家狀態、邊界、�
 
 需與 Server 組員確認：取消請求如何表達、成功／拒絕如何回覆及廣播；取消是否釋放角色占用；全員鎖定／倒數結束與取消同時抵達時的處理順序；成員異動後的完整選角狀態及重新同步方式。取消操作尚未新增網路指令；Server 規則與 Protocol 線上格式保持不變。
 
-## GUI 介面測試（離線，尚未接 C）
+## 離線 GUI 測試
 
 ```sh
 cmake -S . -B build
@@ -114,41 +114,37 @@ cmake --build build --target gui_client gui_preview gui_game_test
 ./build/gui_client
 ```
 
-目前 `gui_client` 是明確標示 `OFFLINE GUI - MOCK DATA` 的畫面測試入口，不連線。F1 主選單、F2 Lobby、F3 選角、F4 地圖；建立／加入／Ready／確認與取消只更新離線 Mock，地圖中的 Move 意圖不會送出或自行改動固定位置。`gui_preview --walk-demo` 仍可查看平滑行走。
+`gui_client` 使用離線測試資料。F1 切到主選單，F2 切到 Lobby，F3 切到選角，F4 切到地圖。`gui_preview --walk-demo` 可查看平滑行走。
 
 `client/ui/include/gui_frontend.hpp` 是 GUI 自己的資料介面，不是 C 網路實作：
 
 - `GuiFrame`：目前畫面、Lobby／選角／遊戲顯示資料及提示文字。
 - `GuiFrontend::ApplyFrame(frame, newStage)`：套用外部已處理好的快照；多筆位置事件須逐筆呼叫，保留轉彎動畫。新階段才設 `newStage=true`，一般更新不重設計時器或動畫。
-- `GuiFrontend::Update()`：只回傳 `GuiAction`（建立、加入、離開、Ready、確認、取消、移動）與參數，不組封包、不送出。
+- `GuiFrontend::Update()` 回傳 `GuiIntent`，包含按鈕操作或按鍵狀態。
 - `GuiFrontend::Draw()`：只繪製。鏡頭、M 小地圖切換及 180ms 畫面插值保留；authoritative position 和 render position 不混用。
 
-所有 GUI target 只連結 `client_ui`／raylib，不編譯或連結 client 網路 C 原始碼。純 GUI 測試：
+離線 GUI 和純 GUI 測試使用 `client_ui` 與 raylib：
 
 ```sh
 ./build/gui_game_test
 ```
 
-## 網路串接建議（由 Client 作者自行實作）
+## C Client 與 GUI 介面
 
-以下僅為建議，沒有新增或實作 C 介面，也沒有更改 Protocol：
+`main.c` 建立 socket 後呼叫 `run_client_gui()`，並在視窗結束後關閉 socket。`client_gui.c` 持有 `ClientState`，透過 `gui_run(const GuiHost *)` 提供快照和處理 GUI 操作。房間階段、地圖格子、方向和容量定義共用 `common.h`。
 
-1. C 網路層自行提供每幀可呼叫的接收／連線狀態介面，例如 network_step；socket、poll、關閉和斷線都由 C 管理。
-2. C parser 完成驗證後提供事件及對應的狀態快照，尤其位置更新應保留每筆順序。GUI 不應再次解析 Server 原始字串。你決定 C 介面後，GUI 端只把回傳資料轉成 GuiFrame，交給 ApplyFrame。
-3. C 指令介面接受 room_id、character_id、direction 等參數並組裝／送出既有指令；GUI 只回傳 GuiAction，再由外部轉接呼叫你實作的 C 函式。現在沒有連線 adapter，因此不宣稱已完成雙 Client 同步。
+連線版目前接上建房、加入、主選單與 Lobby 成員更新。GUI 的移動、選角和對戰顯示仍需接上 C 端相應的事件。
 
 目前應確認或補齊的資料／事件：
 
 - **出生點／完整玩家位置快照**：玩家 ID、角色、座標及是否有有效位置。`(0,0)` 可能是真正座標，不能用初始值判定是否收到出生點。可以先和 Server 組員確認是否在開局沿用既有 PLAYER MOVE_TO 廣播，不必急著新增 wire 指令。
 - **逐筆移動結果**：既有 MOVE_TO／HIT_AND_MOVE_TO 已足以供 GUI 插值；保留順序及拒絕結果即可，GUI 不自行改座標。
 - **階段與斷線／離房結果**：沿用既有狀態事件，供畫面切換與清理顯示狀態。
-- **Server 地圖與格子變更**：目前 GUI 只讀 maps/arena.txt；若 Server 改變木箱或地圖，需提供權威資料，再交 GUI 同步渲染與小地圖。
+- **Server 地圖與格子變更**：正式 GUI 從快照取得地圖，C 端需把木箱與炸彈的變更填進快照。
 - **選角時間**：剩餘時間或統一截止時間，以及對應階段的識別。180ms 只是 GUI 顯示動畫，不是 Server 移動頻率。
 - **取消選角**：現有 Protocol 尚未支援，離線按鈕只供預覽。是否新增由你和 Server 組員決定，GUI 不自行制定。
 
-我只負責 GUI 畫面與其資料轉接；Client C 網路、parser、指令和 Protocol 都由 Client 作者自行維護。
-
-## 終端機 Client 與 Server
+## 連線版 Client 與 Server
 
 兩端都依賴課程使用的 UNP 程式庫。請先將 UNP 原始碼資料夾放在專案根目錄，命名為 `unpv13e`。這個資料夾已被 Git 忽略，需要各自在本機準備。
 
@@ -182,7 +178,7 @@ make -C server test
 
 Server 使用 TCP 8888 埠。跨電腦測試時，將 `127.0.0.1` 換成 Server 的 IPv4 位址。
 
-可先輸入 `ROOM_CREATE` 建房，另一個 Client 輸入 `ROOM_JOIN 0` 加入。兩邊各輸入 `READY`，收到選角階段廣播後，分別輸入 `SELECT 0` 與 `SELECT 1`。
+在 GUI 按「建立房間」，另一個 Client 可輸入畫面上的房號並按「加入房間」。
 
 ## 相關文件
 

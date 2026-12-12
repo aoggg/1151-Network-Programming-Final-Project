@@ -33,8 +33,8 @@ MainMenu::MainMenu(Texture2D& buttonTexture, Texture2D& inputTexture, Font& font
 
 MenuRequest MainMenu::Update() {
     const bool enterPressed = roomInput_.Update();
-    const bool create = createButton_.Update();
-    const bool join = joinButton_.Update() || enterPressed;
+    const bool create = createButton_.Update(createAllowed_);
+    const bool join = joinButton_.Update(joinAllowed_) || (enterPressed && joinAllowed_);
     if (create) return {MenuAction::CreateRoom};
     if (!join) return {};
 
@@ -50,6 +50,7 @@ MenuRequest MainMenu::Update() {
 void MainMenu::SetJoinError(bool error) {
     roomInput_.SetError(error);
 }
+void MainMenu::SetPermissions(bool create, bool join) { createAllowed_ = create; joinAllowed_ = join; }
 
 void MainMenu::Draw(const char* status, Color statusColor) const {
     const Font titleFont = GetFontDefault();
@@ -62,8 +63,8 @@ void MainMenu::Draw(const char* status, Color statusColor) const {
     DrawCenteredLabel(font_, "加入現有房間", {joinPanel.x, joinPanel.y + 20, panelWidth, 44},
                       fontSize, letterSpacing, UIColors::Text);
 
-    createButton_.Draw();
+    createButton_.Draw(createAllowed_);
     roomInput_.Draw();
-    joinButton_.Draw();
+    joinButton_.Draw(joinAllowed_);
     DrawCenteredLabel(titleFont, status, {0, 650, width, 40}, 20, 2, statusColor);
 }

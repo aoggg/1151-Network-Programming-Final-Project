@@ -1,16 +1,57 @@
 #include "game_view.hpp"
 #include "ui_color.hpp"
+#include "button.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
+#include <unordered_map>
+#include <memory>
 
 namespace {
 constexpr int tilePixels = 16;
 constexpr int framePixels = 24;
 constexpr double frameSeconds = 0.1; // Presentation only; never affects server movement.
-constexpr double moveRepeatSeconds = 0.15; // Input repeat rate; not tied to rendering FPS.
+// Preview input cadence matches the 180ms animation; Server still owns movement rules.
+constexpr double moveRepeatSeconds = 0.18; // Offline mock input only; not the animation constant.
+struct DecorationTextures {
+    // dizzy, bomb, horizontal fence, vertical fence, TL, BL, BR, TR, blue button.
+    std::array<Texture2D, 9> textures{};
+    Font buttonFont{}; // Borrowed atlas; owned by UiAssets.
+    std::array<std::unique_ptr<Button>, ROOM_MAX_PLAYERS> spectatorButtons;
+    std::unique_ptr<Button> deathScreenButton;
+};
+std::unordered_map<const GameView*, DecorationTextures> decorations;
+struct SpectatorView {
+    int selected = -1;
+    std::optional<Vector2> lastFocus;
+};
+std::unordered_map<const GameView*, SpectatorView> spectators;
+constexpr Color deathShade = {75, 82, 96, 128}; // #4B5260, 50% alpha.
+Rectangle SpectatorButtonBounds(int slot) { return {800, 272.0f + slot * 56, 144, 48}; }
+bool LocalPlayerDead(const GameViewState& state) {
+    return state.localSlot >= 0 && state.localSlot < ROOM_MAX_PLAYERS && state.players[state.localSlot].dead &&
+           (state.phase == Game_Start || state.phase == Game_End_Countdown || state.phase == Game_End);
+}
+bool CanSpectate(const GameViewState& state, int slot) {
+    if (slot < 0 || slot >= ROOM_MAX_PLAYERS || slot == state.localSlot) return false;
+    const auto& p = state.players[slot];
+    return p.canSpectate && p.occupied && !p.dead && p.position && p.position->x >= 0 && p.position->y >= 0 &&
+           p.position->x < mapLength && p.position->y < mapLength &&
+           p.characterId >= 0 && p.characterId < ROOM_CHARACTER_COUNT;
+}
+int SpectatedSlot(const GameView* view, const GameViewState& state) {
+    const auto found = spectators.find(view);
+    return LocalPlayerDead(state) && found != spectators.end() && CanSpectate(state, found->second.selected)
+        ? found->second.selected : -1;
+}
+bool SelectSpectator(const GameView* view, const GameViewState& state, int slot) {
+    if (!LocalPlayerDead(state) || !CanSpectate(state, slot)) return false;
+    spectators[view].selected = slot;
+    return true;
+}
+constexpr double dizzyFrameSeconds = 0.12;
+int DizzyFrame(double time) { return static_cast<int>(time / dizzyFrameSeconds) % 3; }
 bool ValidPosition(XY p) { return p.x >= 0 && p.y >= 0 && p.x < mapLength && p.y < mapLength; }
 bool UseFloorB(int x, int y) {
     std::uint32_t hash = static_cast<std::uint32_t>(x) * 73856093u ^
@@ -20,27 +61,30 @@ bool UseFloorB(int x, int y) {
     hash ^= hash >> 15;
     return hash % 100 < 15;
 }
+
 }
+
+bool SetGameViewSpectator(GameView& view, int slot) { return SelectSpectator(&view, view.GetState(), slot); }
 
 GameView::GameView(const Font& font, const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& standingSprites)
     : font_(font), standingSprites_(standingSprites) {}
 
-bool GameView::Load(const char* mapPath) {
+bool GameView::Load() {
     Unload();
-    std::ifstream file(mapPath);
-    std::string row;
-    while (std::getline(file, row)) {
-        if (!row.empty() && row.back() == '\r') row.pop_back();
-        if (row.size() != mapLength || row.find_first_not_of("012") != std::string::npos) {
-            TraceLog(LOG_ERROR, "Invalid arena row: %s", mapPath);
-            Unload(); return false;
-        }
-        arena_.push_back(row);
+    // A texture tint multiplies the old RGB; a shader is required for a genuinely
+    // flat #33434A silhouette while retaining the sprite's original alpha mask.
+    deathShader_=LoadShaderFromMemory(nullptr,
+        "#version 330\n"
+        "in vec2 fragTexCoord; in vec4 fragColor;\n"
+        "uniform sampler2D texture0; uniform vec3 deathInk;\n"
+        "out vec4 finalColor;\n"
+        "void main(){finalColor=vec4(deathInk,texture(texture0,fragTexCoord).a*fragColor.a);}\n");
+    const int inkLocation=GetShaderLocation(deathShader_,"deathInk");
+    if (!deathShader_.id || inkLocation<0) {
+        TraceLog(LOG_ERROR,"Cannot load death silhouette shader"); Unload(); return false;
     }
-    if (!file.eof() || arena_.size() != mapLength) {
-        TraceLog(LOG_ERROR, "Arena must match mapLength (%d): %s", mapLength, mapPath);
-        Unload(); return false;
-    }
+    const float ink[]={51.0f/255,67.0f/255,74.0f/255};
+    SetShaderValue(deathShader_,inkLocation,ink,SHADER_UNIFORM_VEC3);
     constexpr std::array<const char*, 4> paths = {{
         "client/assets/floorA.png", "client/assets/floorB.png", "client/assets/wall.png", "client/assets/box.png"
     }};
@@ -52,6 +96,28 @@ bool GameView::Load(const char* mapPath) {
         }
         SetTextureFilter(tiles_[i], TEXTURE_FILTER_POINT);
     }
+    constexpr std::array<const char*,7> flames={{"center","vertical","horizontal","up_end","down_end","left_end","right_end"}};
+    for (std::size_t i=0;i<flames.size();++i) {
+        const std::string path=std::string("client/assets/boom/")+flames[i]+".png";
+        flameSheets_[i]=LoadTexture(path.c_str());
+        if (!flameSheets_[i].id || flameSheets_[i].width!=48 || flameSheets_[i].height!=16) {
+            TraceLog(LOG_ERROR,"Flame sheet must be three 16x16 frames: %s",path.c_str());
+            Unload(); return false;
+        }
+        SetTextureFilter(flameSheets_[i],TEXTURE_FILTER_POINT);
+    }
+    crateBreakSheet_=LoadTexture("client/assets/break_box.png");
+    if (!crateBreakSheet_.id || crateBreakSheet_.width!=48 || crateBreakSheet_.height!=16) {
+        TraceLog(LOG_ERROR,"break_box.png must be three 16x16 frames");
+        Unload(); return false;
+    }
+    SetTextureFilter(crateBreakSheet_,TEXTURE_FILTER_POINT);
+    collisionSparkSheet_=LoadTexture("client/assets/dizzy.png");
+    if (!collisionSparkSheet_.id || collisionSparkSheet_.width!=48 || collisionSparkSheet_.height!=16) {
+        TraceLog(LOG_ERROR,"dizzy.png must be three 16x16 collision spark frames");
+        Unload(); return false;
+    }
+    SetTextureFilter(collisionSparkSheet_,TEXTURE_FILTER_POINT);
     constexpr std::array<const char*, ROOM_CHARACTER_COUNT> roles = {{"coral", "honey", "sage", "mist"}};
     constexpr std::array<const char*, 3> sheets = {{"walk_up.png", "walk_down.png", "walk_side.png"}};
     for (std::size_t c = 0; c < roles.size(); ++c) {
@@ -66,25 +132,148 @@ bool GameView::Load(const char* mapPath) {
             else TraceLog(LOG_WARNING, "Missing/invalid 96x24 walk sheet; using standing sprite: %s", path.c_str());
         }
     }
+    constexpr std::array<const char*, 9> extras = {{
+        "client/assets/dizzy_stars.png", "client/assets/bomb.png",
+        "client/assets/fence_horizontal.png", "client/assets/fence_vertical.png",
+        "client/assets/fence_corner/Layer 1.png", "client/assets/fence_corner/Layer 1 (2).png",
+        "client/assets/fence_corner/Layer 1 (3).png", "client/assets/fence_corner/Layer 1 (4).png",
+        "client/assets/button_blue.png"
+    }};
+    auto& decoration = decorations[this];
+    for (std::size_t i = 0; i < extras.size(); ++i) {
+        auto& texture = decoration.textures[i];
+        texture = LoadTexture(extras[i]);
+        const int width = i == 0 ? 72 : i == 8 ? 216 : 16;
+        const int height = i == 0 ? 12 : i == 8 ? 24 : 16;
+        const bool validSize = i==1 ? texture.height==16 && texture.width>=16 && texture.width%16==0 :
+                                     texture.width==width && texture.height==height;
+        if (!texture.id || !validSize) {
+            TraceLog(LOG_ERROR, "Invalid game decoration: %s", extras[i]);
+            Unload(); return false;
+        }
+        SetTextureFilter(texture, TEXTURE_FILTER_POINT);
+        if (i==1) bombFrameCount_=texture.width/16;
+    }
+    decoration.buttonFont = font_;
+    for (int p = 0; p < ROOM_MAX_PLAYERS; ++p)
+        decoration.spectatorButtons[p] = std::make_unique<Button>(decoration.textures[8],
+            SpectatorButtonBounds(p), "P" + std::to_string(p + 1), decoration.buttonFont, 16, UIColors::Text);
+    decoration.deathScreenButton = std::make_unique<Button>(decoration.textures[8],
+        Rectangle{800, 512, 144, 48}, "DEAD SCREEN", decoration.buttonFont, 16, UIColors::Text);
     return true;
 }
 
 void GameView::Unload() {
+    if (deathShader_.id) UnloadShader(deathShader_);
+    deathShader_={};
+    if (collisionSparkSheet_.id) UnloadTexture(collisionSparkSheet_);
+    collisionSparkSheet_={};
+    for (auto& sheet : flameSheets_) { if (sheet.id) UnloadTexture(sheet); sheet={}; }
+    if (crateBreakSheet_.id) UnloadTexture(crateBreakSheet_);
+    crateBreakSheet_={};
+    const auto decoration = decorations.find(this);
+    if (decoration != decorations.end()) {
+        for (const auto& texture : decoration->second.textures)
+            if (texture.id) UnloadTexture(texture);
+        decorations.erase(decoration);
+    }
     for (auto& tile : tiles_) { if (tile.id != 0) UnloadTexture(tile); tile = {}; }
     for (auto& role : walking_) for (auto& texture : role) {
         if (texture.id != 0) UnloadTexture(texture);
         texture = {};
     }
-    arena_.clear();
     Reset();
 }
 
 void GameView::Reset() {
+    deaths_={};
+    flames_={}; breakingCrates_={}; collisionSparks_={};
+    bombVisuals_={};
+    pendingEffects_.clear(); effectStageKnown_ = false; effectStage_ = lastEffectId_ = 0;
+    spectators.erase(this);
+    previousInputMask_ = 0; preferredInput_.reset();
     state_ = {}; motions_ = {};
-    heldDirection_.reset(); nextMoveTime_ = 0;
+    nextMoveTime_ = 0;
     minimapVisible_ = true;
 }
 const GameViewState& GameView::GetState() const { return state_; }
+
+std::vector<GuiEffectEvent> GameView::TakePendingEffects() {
+    std::vector<GuiEffectEvent> result;
+    result.swap(pendingEffects_);
+    return result;
+}
+
+std::optional<int> GameView::GetFlameFrame(XY tile) const {
+    if (!ValidPosition(tile)) return std::nullopt;
+    const double started=flames_[tile.x][tile.y].started;
+    const double elapsed=GetTime()-started;
+    if (started<0 || elapsed<0 || elapsed>=FLAME_ANIMATION_DURATION) return std::nullopt;
+    return static_cast<int>(elapsed/EFFECT_FRAME_DURATION)%3;
+}
+std::optional<int> GameView::GetCrateBreakFrame(XY tile) const {
+    if (!ValidPosition(tile)) return std::nullopt;
+    const double started=breakingCrates_[tile.x][tile.y].started;
+    const double elapsed=GetTime()-started;
+    if (started<0 || elapsed<0 || elapsed>=CRATE_BREAK_DURATION) return std::nullopt;
+    return std::min(2,static_cast<int>(elapsed/EFFECT_FRAME_DURATION));
+}
+std::optional<int> GameView::GetCollisionSparkFrame(XY tile) const {
+    if (!ValidPosition(tile)) return std::nullopt;
+    const double started=collisionSparks_[tile.x][tile.y].started;
+    const double elapsed=GetTime()-started;
+    if (started<0 || elapsed<0 || elapsed>=COLLISION_SPARK_DURATION) return std::nullopt;
+    return std::min(2,static_cast<int>(elapsed/EFFECT_FRAME_DURATION));
+}
+unsigned GameView::GetFlameConnections(XY tile) const {
+    if (!GetFlameFrame(tile)) return 0;
+    unsigned mask=0;
+    if (GetFlameFrame({tile.x,tile.y-1})) mask|=1u<<up;
+    if (GetFlameFrame({tile.x,tile.y+1})) mask|=1u<<down;
+    if (GetFlameFrame({tile.x-1,tile.y})) mask|=1u<<left;
+    if (GetFlameFrame({tile.x+1,tile.y})) mask|=1u<<right;
+    return mask;
+}
+FlameShape GameView::SelectFlameShape(unsigned mask) {
+    switch (mask) {
+        case 1u<<up: return FlameShape::DownEnd;
+        case 1u<<down: return FlameShape::UpEnd;
+        case 1u<<left: return FlameShape::RightEnd;
+        case 1u<<right: return FlameShape::LeftEnd;
+        case (1u<<up)|(1u<<down): return FlameShape::Vertical;
+        case (1u<<left)|(1u<<right): return FlameShape::Horizontal;
+        default: return FlameShape::Center; // isolated, corner, T or cross
+    }
+}
+
+std::optional<double> GameView::GetBombAge(XY tile) const {
+    if (!ValidPosition(tile) || bombVisuals_[tile.x][tile.y].started<0) return std::nullopt;
+    return std::max(0.0,GetTime()-bombVisuals_[tile.x][tile.y].started);
+}
+int GameView::SelectBombFrame(double elapsed, int frameCount) {
+    if (frameCount<=1) return 0;
+    const double age=std::max(0.0,elapsed);
+    // Integrate the frame rate so phase remains continuous at 3s and 4s.
+    // Continue the fastest loop after 5s while waiting for C to remove the bomb.
+    const double frames=std::min(age,3.0)/0.20 +
+        std::clamp(age-3.0,0.0,1.0)/0.12 + std::max(age-4.0,0.0)/0.08;
+    return static_cast<int>(std::floor(std::fmod(frames+1e-9,frameCount)));
+}
+Color GameView::BombBodyTint(double elapsed) {
+    if (elapsed<3.0) return WHITE;
+    const double t=std::max(0.0,elapsed-3.0);
+    const double ramp=BOMB_ANIMATION_DURATION-3.0;
+    const double accelerated=std::min(t,ramp);
+    constexpr double initialRate=1.0/0.24, finalRate=1.0/0.08; // light/dark switches per second
+    const double switches=initialRate*accelerated +
+        (finalRate-initialRate)*accelerated*accelerated/(2*ramp) + finalRate*std::max(0.0,t-ramp);
+    return std::fmod(switches,2.0)<1.0 ? WHITE : Color{150,150,150,255};
+}
+std::optional<int> GameView::GetBombFrame(XY tile) const {
+    const auto age=GetBombAge(tile);
+    if (!age) return std::nullopt;
+    return SelectBombFrame(*age,bombFrameCount_);
+}
 
 std::optional<Vector2> GameView::GetRenderedPosition(int player) const {
     if (player < 0 || player >= ROOM_MAX_PLAYERS) return std::nullopt;
@@ -100,14 +289,83 @@ std::optional<Vector2> GameView::GetRenderedPosition(int player) const {
     return Vector2{static_cast<float>(current.position->x), static_cast<float>(current.position->y)};
 }
 
+GameView::SpriteFrame GameView::SamplePlayerSprite(int player) const {
+    const int role=state_.players[player].characterId;
+    if (role<0 || role>=ROOM_CHARACTER_COUNT) return {};
+    const auto& standing=standingSprites_[role];
+    SpriteFrame result{standing.texture,standing.standingFrame};
+    const auto& motion=motions_[player];
+    const double now=GetTime();
+    direction facing=motion.facing;
+    bool moving=false;
+    for(const auto& step:motion.steps) {
+        if(now>=step.end) continue;
+        facing=step.facing; moving=now>=step.start; break;
+    }
+    const int sheet=facing==up?0:facing==down?1:2;
+    if(walking_[role][sheet].id) {
+        const double elapsed=std::max(0.0,now-motion.walkStarted);
+        const int frame=state_.phase==Game_Start && moving ? static_cast<int>(elapsed/frameSeconds)%4 : 0;
+        result={walking_[role][sheet],{static_cast<float>(frame*framePixels),0,framePixels,framePixels}};
+        if(facing==left) result.source.width=-result.source.width;
+    }
+    return result;
+}
+std::optional<DeathRender> GameView::GetDeathRender(int player) const {
+    if(player<0 || player>=ROOM_MAX_PLAYERS) return std::nullopt;
+    const auto& death=deaths_[player];
+    const double age=GetTime()-death.started;
+    if(death.started<0 || age<0 || age>=DEATH_ANIMATION_DURATION) return std::nullopt;
+    DeathRender render{death.position,age>=0.10,255};
+    if(age<0.10) render.alpha=static_cast<int>(age/0.025)%2 ? 0 : 255;
+    else if(age>=0.25)
+        render.alpha=static_cast<unsigned char>(std::lround(255*std::clamp((0.45-age)/0.20,0.0,1.0)));
+    return render;
+}
+
 void GameView::SetState(const GameViewState& state) {
+    const bool changedStage=!effectStageKnown_ || state.stageId!=effectStage_;
+    if (changedStage) {
+        deaths_={};
+        flames_={}; breakingCrates_={}; collisionSparks_={};
+        bombVisuals_={};
+        pendingEffects_.clear(); lastEffectId_ = 0;
+        effectStage_ = state.stageId; effectStageKnown_ = true;
+    }
+    std::array<std::array<bool,mapLength>,mapLength> bombsPresent{};
+    for (const XY p:state.bombs) if (ValidPosition(p)) {
+        bombsPresent[p.x][p.y]=true;
+        if (bombVisuals_[p.x][p.y].started<0) bombVisuals_[p.x][p.y].started=GetTime();
+    }
+    for (int x=0;x<mapLength;++x) for(int y=0;y<mapLength;++y)
+        if (!bombsPresent[x][y]) bombVisuals_[x][y]={};
+    for (const auto& event : state.effectEvents) if (event.event_id > lastEffectId_) {
+        pendingEffects_.push_back(event);
+        if (ValidPosition({event.x,event.y})) {
+            if (event.type==GUI_EFFECT_EXPLOSION_TILE) flames_[event.x][event.y].started=GetTime();
+            else if (event.type==GUI_EFFECT_CRATE_BREAK) breakingCrates_[event.x][event.y].started=GetTime();
+            else if (event.type==GUI_EFFECT_COLLISION_SPARK) collisionSparks_[event.x][event.y].started=GetTime();
+        }
+        lastEffectId_ = event.event_id;
+    }
+    auto& spectator = spectators[this];
+    if (GetRenderedPosition(state_.localSlot) || SpectatedSlot(this, state_) >= 0)
+        spectator.lastFocus = GetCamera().target;
+    if (state.localSlot != state_.localSlot ||
+        (state.localSlot >= 0 && state.localSlot < ROOM_MAX_PLAYERS && state.players[state.localSlot].occupied))
+        spectator.selected = -1;
     if (state.phase != state_.phase || state.localSlot != state_.localSlot) {
-        heldDirection_.reset(); nextMoveTime_ = 0;
+        nextMoveTime_ = 0;
     }
     const double now = GetTime();
     for (std::size_t i = 0; i < state.players.size(); ++i) {
         const auto& old = state_.players[i];
         const auto& next = state.players[i];
+        if(!next.dead) deaths_[i]={};
+        else if(!changedStage && !old.dead && old.occupied) {
+            if(const auto rendered=GetRenderedPosition(static_cast<int>(i)))
+                deaths_[i]={now,*rendered,SamplePlayerSprite(static_cast<int>(i))};
+        }
         auto& motion = motions_[i];
         while (!motion.steps.empty() && now >= motion.steps.front().end) motion.steps.pop_front();
         if (!next.occupied || !next.position || !ValidPosition(*next.position) ||
@@ -120,8 +378,8 @@ void GameView::SetState(const GameViewState& state) {
         const int dy = next.position->y - old.position->y;
         if (dx == 0 && dy == 0) continue; // Repeated snapshots must not restart interpolation.
         const auto facing = dx > 0 ? right : dx < 0 ? left : dy > 0 ? down : up;
-        if (std::abs(dx) + std::abs(dy) != 1 || motion.steps.size() >= 12) {
-            // Teleport/resync or excessive backlog: do not invent a path through walls.
+        if (std::abs(dx) + std::abs(dy) != 1) {
+            // Non-adjacent resync: do not invent a path through walls.
             motion = {};
             motion.facing = facing;
             continue;
@@ -152,57 +410,75 @@ void GameView::SetState(const GameViewState& state) {
     state_ = state; // Authoritative tiles remain unchanged by the visual interpolation.
 }
 
-std::optional<direction> GameView::Update() {
-    if (IsKeyPressed(KEY_M)) minimapVisible_ = !minimapVisible_;
-    if (state_.phase != Game_Start || state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS ||
-        !state_.players[state_.localSlot].occupied) {
-        heldDirection_.reset(); nextMoveTime_ = 0;
-        return std::nullopt;
+void GameView::CancelInteraction() {
+    const auto found = decorations.find(this);
+    if (found != decorations.end()) {
+        for (const auto& button : found->second.spectatorButtons) if (button) button->CancelPress();
+        if (found->second.deathScreenButton) found->second.deathScreenButton->CancelPress();
     }
+}
+
+void GameView::UpdatePresentation() {
+    if (IsKeyPressed(KEY_M)) minimapVisible_ = !minimapVisible_;
+    if (LocalPlayerDead(state_)) {
+        auto& spectator = spectators[this];
+        if (!CanSpectate(state_, spectator.selected)) spectator.selected = -1;
+        const auto found = decorations.find(this);
+        for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
+            const bool enabled = CanSpectate(state_, p);
+            const bool clicked = found != decorations.end() && found->second.spectatorButtons[p]->Update(enabled);
+            if (enabled && (clicked || IsKeyPressed(KEY_ONE + p))) SelectSpectator(this, state_, p);
+        }
+        if (found != decorations.end() && found->second.deathScreenButton->Update(spectator.selected >= 0))
+            spectator.selected = -1;
+        nextMoveTime_ = 0;
+        return; // Local camera control only; never changes localSlot.
+    }
+}
+
+MovementInput GameView::ReadMovementInput() {
     constexpr std::array<int, 4> arrows = {{KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT}};
     constexpr std::array<int, 4> wasd = {{KEY_W, KEY_S, KEY_A, KEY_D}};
-    constexpr std::array<direction, 4> directions = {{up, down, left, right}};
-    std::array<bool, 4> held{};
-    std::optional<direction> selected;
-    bool newPress = false;
-    for (std::size_t i = 0; i < directions.size(); ++i) {
-        held[i] = IsKeyDown(arrows[i]) || IsKeyDown(wasd[i]);
-        if (!selected && (IsKeyPressed(arrows[i]) || IsKeyPressed(wasd[i]))) {
-            selected = directions[i];
-            newPress = true;
-        }
-    }
-    // A fresh press takes priority over an older held key; no diagonal commands.
-    if (!selected && heldDirection_) {
-        for (std::size_t i = 0; i < directions.size(); ++i)
-            if (*heldDirection_ == directions[i] && held[i]) selected = directions[i];
-    }
-    if (!selected) {
-        for (std::size_t i = 0; i < directions.size(); ++i)
-            if (held[i]) { selected = directions[i]; break; }
-    }
-    if (!selected) {
-        heldDirection_.reset(); nextMoveTime_ = 0;
+    MovementInput input;
+    for (int i = 0; i < 4; ++i)
+        if (IsKeyDown(arrows[i]) || IsKeyDown(wasd[i]) || IsKeyPressed(arrows[i]) || IsKeyPressed(wasd[i]))
+            input.held |= 1u << i;
+    input.pressed = input.held & ~previousInputMask_;
+    input.released = previousInputMask_ & ~input.held;
+    for (int i = 0; i < 4; ++i)
+        if (input.pressed & (1u << i)) { input.preferred = static_cast<direction>(i); break; }
+    if (!input.preferred && preferredInput_ && (input.held & (1u << *preferredInput_))) input.preferred = preferredInput_;
+    if (!input.preferred)
+        for (int i = 0; i < 4; ++i)
+            if (input.held & (1u << i)) { input.preferred = static_cast<direction>(i); break; }
+    previousInputMask_ = input.held;
+    preferredInput_ = input.preferred;
+    return input;
+}
+
+std::optional<direction> GameView::Update() {
+    // This scheduler is exclusively used by offline mock previews. Formal input
+    // uses ReadMovementInput directly; its cadence belongs to the C host.
+    UpdatePresentation();
+    const auto input = ReadMovementInput();
+    if (state_.phase != Game_Start || LocalPlayerDead(state_) || state_.localSlot < 0 ||
+        state_.localSlot >= ROOM_MAX_PLAYERS || !state_.players[state_.localSlot].occupied) {
+        nextMoveTime_ = 0;
         return std::nullopt;
     }
     const double now = GetTime();
-    if (newPress || selected != heldDirection_ || now >= nextMoveTime_) {
-        heldDirection_ = selected;
-        // Never catch up with a burst after a slow frame or stalled connection.
+    if (input.preferred && now >= nextMoveTime_) {
         nextMoveTime_ = now + moveRepeatSeconds;
-        return selected;
+        return input.preferred;
     }
     return std::nullopt;
 }
 
 Camera2D GameView::CalculateCamera(Vector2 focusWorld, Vector2 worldSize, Rectangle viewport) {
-    const auto clampAxis = [](float focus, float length, float visible) {
-        return length <= visible ? length / 2 : std::clamp(focus, visible / 2, length - visible / 2);
-    };
+    (void)worldSize; // Outside the arena is now rendered as lawn rather than clamping the camera.
     Camera2D camera{};
     camera.offset = {viewport.x + viewport.width / 2, viewport.y + viewport.height / 2};
-    camera.target = {std::round(clampAxis(focusWorld.x, worldSize.x, viewport.width)),
-                     std::round(clampAxis(focusWorld.y, worldSize.y, viewport.height))};
+    camera.target = {std::round(focusWorld.x), std::round(focusWorld.y)};
     camera.zoom = 1; // World pixels already use 4x assets; ClientState stays in tiles.
     return camera;
 }
@@ -210,7 +486,11 @@ Camera2D GameView::CalculateCamera(Vector2 focusWorld, Vector2 worldSize, Rectan
 Camera2D GameView::GetCamera() const {
     const Vector2 worldSize = {mapLength * WORLD_TILE_SIZE, mapLength * WORLD_TILE_SIZE};
     Vector2 focus = {worldSize.x / 2, worldSize.y / 2};
-    if (const auto local = GetRenderedPosition(state_.localSlot))
+    const auto spectator = spectators.find(this);
+    if (LocalPlayerDead(state_) && spectator != spectators.end() && spectator->second.lastFocus)
+        focus = *spectator->second.lastFocus;
+    const int followed = LocalPlayerDead(state_) ? SpectatedSlot(this, state_) : state_.localSlot;
+    if (const auto local = GetRenderedPosition(followed))
         focus = {(local->x + 0.5f) * WORLD_TILE_SIZE, (local->y + 0.5f) * WORLD_TILE_SIZE};
     return CalculateCamera(focus, worldSize, VIEWPORT);
 }
@@ -255,15 +535,19 @@ std::optional<Vector2> GameView::GetMinimapPlayerPosition() const {
 
 bool GameView::IsMinimapVisible() const { return minimapVisible_; }
 
-void GameView::Draw(const char* status) const {
+void GameView::Draw(const char* status, Color statusColor) const {
     constexpr int scale = WORLD_TILE_SIZE / tilePixels;
-    const auto centeredLabel = [&](const char* text, float y) {
+    const auto centeredLabel = [&](const char* text, float y, Color color = UIColors::SecondaryText) {
         const auto measured = MeasureTextEx(font_, text, 24, 2);
-        DrawTextEx(font_, text, {std::round((960 - measured.x) / 2), y}, 24, 2, UIColors::SecondaryText);
+        DrawTextEx(font_, text, {std::round((960 - measured.x) / 2), y}, 24, 2, color);
     };
-    if (arena_.size() != mapLength) { centeredLabel("MAP UNAVAILABLE", 340); return; }
-    const char* heading = state_.phase == Game_Start_Countdown ? "GET READY" :
-                          state_.phase == Game_End ? "GAME ENDED" : "BOMBERMAN";
+    if (!state_.map) { centeredLabel("WAITING FOR MAP", 340); return; }
+    const auto& map = *state_.map;
+    const int watched = SpectatedSlot(this, state_);
+    const std::string spectatorHeading = watched >= 0 ? "DEAD / WATCHING P" + std::to_string(watched + 1) : "DEAD / SPECTATOR";
+    const char* heading = LocalPlayerDead(state_) ? spectatorHeading.c_str() :
+                          state_.phase == Game_Start_Countdown ? "GET READY" :
+                          (state_.phase == Game_End_Countdown || state_.phase == Game_End) ? "GAME ENDED" : "BOMBERMAN";
     DrawTextEx(font_, heading, {VIEWPORT.x, 8}, 24, 2, UIColors::Text);
     DrawRectangleRec({VIEWPORT.x - 3, VIEWPORT.y - 3, VIEWPORT.width + 6, VIEWPORT.height + 6}, UIColors::Text);
     DrawRectangleRec(VIEWPORT, UIColors::Panel);
@@ -272,51 +556,123 @@ void GameView::Draw(const char* status) const {
     BeginScissorMode(static_cast<int>(VIEWPORT.x), static_cast<int>(VIEWPORT.y),
                      static_cast<int>(VIEWPORT.width), static_cast<int>(VIEWPORT.height));
     BeginMode2D(camera);
-    for (int y = 0; y < mapLength; ++y) for (int x = 0; x < mapLength; ++x) {
+    // Include negative/outside tiles so the camera can follow right up to the fence.
+    const int minX = static_cast<int>(std::floor(visible.x / WORLD_TILE_SIZE));
+    const int minY = static_cast<int>(std::floor(visible.y / WORLD_TILE_SIZE));
+    const int maxX = static_cast<int>(std::ceil((visible.x + visible.width) / WORLD_TILE_SIZE));
+    const int maxY = static_cast<int>(std::ceil((visible.y + visible.height) / WORLD_TILE_SIZE));
+    const auto decoration = decorations.find(this);
+    const auto drawTile = [&](Texture2D texture, int x, int y) {
+        DrawTexturePro(texture, {0, 0, 16, 16},
+            {static_cast<float>(x * WORLD_TILE_SIZE), static_cast<float>(y * WORLD_TILE_SIZE),
+             WORLD_TILE_SIZE, WORLD_TILE_SIZE}, {0, 0}, 0, WHITE);
+    };
+    for (int y = minY; y < maxY; ++y) for (int x = minX; x < maxX; ++x) {
         const Rectangle dest = {static_cast<float>(x * WORLD_TILE_SIZE), static_cast<float>(y * WORLD_TILE_SIZE),
                                 WORLD_TILE_SIZE, WORLD_TILE_SIZE};
         if (!CheckCollisionRecs(dest, visible)) continue;
         const Rectangle source = {0, 0, tilePixels, tilePixels};
         DrawTexturePro(tiles_[UseFloorB(x, y) ? 1 : 0], source, dest, {0, 0}, 0, WHITE);
-        const auto cell = static_cast<TileType>(arena_[y][x] - '0');
+        if (!ValidPosition({x, y})) continue;
+        const auto cell = map[x][y];
         if (cell == wall || cell == weakwall)
             DrawTexturePro(tiles_[cell == wall ? 2 : 3], source, dest, {0, 0}, 0, WHITE);
     }
+    if (decoration != decorations.end()) {
+        const auto& extra = decoration->second.textures;
+        // Fence occupies an OUTSIDE ring; the existing playable grid is unchanged.
+        for (int i = 0; i < mapLength; ++i) {
+            drawTile(extra[2], i, -1); drawTile(extra[2], i, mapLength);
+            drawTile(extra[3], -1, i); drawTile(extra[3], mapLength, i);
+        }
+        drawTile(extra[4], -1, -1); drawTile(extra[5], -1, mapLength);
+        drawTile(extra[6], mapLength, mapLength); drawTile(extra[7], mapLength, -1);
+        for (const XY p : state_.bombs) if (const auto frame=GetBombFrame(p)) {
+            const Rectangle dest={static_cast<float>(p.x*WORLD_TILE_SIZE),static_cast<float>(p.y*WORLD_TILE_SIZE),WORLD_TILE_SIZE,WORLD_TILE_SIZE};
+            // Verified artwork: rows 0..4 contain the fuse, body starts at row 5.
+            // Keep fuse colours unchanged; only the bomb body flashes.
+            constexpr float fuseRows=5;
+            DrawTexturePro(extra[1],{static_cast<float>(*frame*16),0,16,fuseRows},
+                {dest.x,dest.y,dest.width,fuseRows*scale},{0,0},0,WHITE);
+            DrawTexturePro(extra[1],{static_cast<float>(*frame*16),fuseRows,16,16-fuseRows},
+                {dest.x,dest.y+fuseRows*scale,dest.width,(16-fuseRows)*scale},
+                {0,0},0,BombBodyTint(*GetBombAge(p)));
+        }
+    }
+    // Render ONLY confirmed event cells. Neighbour tests choose artwork, never
+    // add tiles or consult the map to simulate blast propagation/collision.
+    for (int y=0;y<mapLength;++y) for (int x=0;x<mapLength;++x) {
+        const Rectangle dest={static_cast<float>(x*WORLD_TILE_SIZE),static_cast<float>(y*WORLD_TILE_SIZE),WORLD_TILE_SIZE,WORLD_TILE_SIZE};
+        if (!CheckCollisionRecs(dest,visible)) continue;
+        if (const auto frame=GetFlameFrame({x,y})) {
+            const unsigned mask=GetFlameConnections({x,y});
+            const auto shape=SelectFlameShape(mask);
+            const Texture2D sheet=flameSheets_[static_cast<int>(shape)];
+            constexpr unsigned allDirections=(1u<<up)|(1u<<down)|(1u<<left)|(1u<<right);
+            if (sheet.id && shape==FlameShape::Center && mask!=0 && mask!=allDirections) {
+                // No corner/T artwork exists: retain the center plus only the
+                // arms that connect to actual neighbouring fire cells. Full
+                // crosses and isolated centers use the complete center sprite.
+                const auto piece=[&](Rectangle part) {
+                    const Rectangle source={*frame*16+part.x,part.y,part.width,part.height};
+                    const Rectangle target={dest.x+part.x*scale,dest.y+part.y*scale,part.width*scale,part.height*scale};
+                    DrawTexturePro(sheet,source,target,{0,0},0,WHITE);
+                };
+                piece({4,4,8,8});
+                if (mask&(1u<<up)) piece({4,0,8,4});
+                if (mask&(1u<<down)) piece({4,12,8,4});
+                if (mask&(1u<<left)) piece({0,4,4,8});
+                if (mask&(1u<<right)) piece({12,4,4,8});
+            } else if (sheet.id) DrawTexturePro(sheet,{static_cast<float>(*frame*16),0,16,16},dest,{0,0},0,WHITE);
+        }
+        // Overlay fragments on top of fire while the base map already shows the
+        // C-provided floor. Ending this animation never mutates authoritative tiles.
+        if (const auto frame=GetCrateBreakFrame({x,y}); frame && crateBreakSheet_.id)
+            DrawTexturePro(crateBreakSheet_,{static_cast<float>(*frame*16),0,16,16},dest,{0,0},0,WHITE);
+    }
     std::array<int, ROOM_MAX_PLAYERS> order{};
     std::array<std::optional<Vector2>, ROOM_MAX_PLAYERS> renderedPositions{};
-    for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) { order[p] = p; renderedPositions[p] = GetRenderedPosition(p); }
+    for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
+        order[p]=p; renderedPositions[p]=GetRenderedPosition(p);
+        if(!renderedPositions[p]) if(const auto death=GetDeathRender(p)) renderedPositions[p]=death->position;
+    }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
         return renderedPositions[a].value_or(Vector2{-1, -1}).y < renderedPositions[b].value_or(Vector2{-1, -1}).y;
     });
     for (int p : order) {
-        const auto& player = state_.players[p];
-        if (!renderedPositions[p] || player.characterId < 0 || player.characterId >= ROOM_CHARACTER_COUNT) continue;
-        const auto& standing = standingSprites_[player.characterId];
-        Texture2D texture = standing.texture;
-        Rectangle source = standing.standingFrame;
-        const auto& motion = motions_[p];
-        const double now = GetTime();
-        direction facing = motion.facing;
-        bool moving = false;
-        for (const auto& step : motion.steps) {
-            if (now >= step.end) continue;
-            facing = step.facing; moving = now >= step.start; break;
-        }
-        const int sheet = facing == up ? 0 : facing == down ? 1 : 2;
-        const auto walk = walking_[player.characterId][sheet];
-        if (walk.id != 0) {
-            const double elapsed = std::max(0.0, now - motion.walkStarted);
-            const int frame = state_.phase == Game_Start && moving ? static_cast<int>(elapsed / frameSeconds) % 4 : 0;
-            texture = walk;
-            source = {static_cast<float>(frame * framePixels), 0, framePixels, framePixels};
-            if (facing == left) source.width = -source.width;
-        }
-        if (texture.id == 0) continue;
+        if (!renderedPositions[p]) continue;
+        const auto dying=GetDeathRender(p);
+        if(dying && dying->alpha==0) continue;
+        const auto sprite=dying ? deaths_[p].sprite : SamplePlayerSprite(p);
+        const Texture2D texture=sprite.texture;
+        const Rectangle source=sprite.source;
+        const double now=GetTime();
+        if(!texture.id) continue;
         const float w = std::abs(source.width) * scale, h = source.height * scale;
         const Vector2 rendered = *renderedPositions[p];
         const Rectangle dest = {std::round(rendered.x * WORLD_TILE_SIZE + (WORLD_TILE_SIZE - w) / 2),
                                 std::round((rendered.y + 1) * WORLD_TILE_SIZE - h), w, h};
-        if (CheckCollisionRecs(dest, visible)) DrawTexturePro(texture, source, dest, {0, 0}, 0, WHITE);
+        if (CheckCollisionRecs(dest, visible)) {
+            if(dying && dying->silhouette) BeginShaderMode(deathShader_);
+            DrawTexturePro(texture,source,dest,{0,0},0,Color{255,255,255,dying?dying->alpha:static_cast<unsigned char>(255)});
+            if(dying && dying->silhouette) EndShaderMode();
+        }
+        if (!dying && state_.players[p].dizzy && decoration != decorations.end()) {
+            // 24x12 overlay above the head/upper body; never crop the 24x24 character.
+            const Rectangle stars = {dest.x, dest.y + 8, 24 * scale, 12 * scale};
+            if (CheckCollisionRecs(stars, visible))
+                DrawTexturePro(decoration->second.textures[0],
+                    {static_cast<float>(DizzyFrame(now) * 24), 0, 24, 12}, stars, {0, 0}, 0, WHITE);
+        }
+    }
+    // Contact sparks sit above players at the C-provided contact tile. They are
+    // separate from the looping dizzy_stars effect and never follow recoil positions.
+    if (collisionSparkSheet_.id) for (int y=0;y<mapLength;++y) for(int x=0;x<mapLength;++x) {
+        if (const auto frame=GetCollisionSparkFrame({x,y})) {
+            const Rectangle dest={static_cast<float>(x*WORLD_TILE_SIZE),static_cast<float>(y*WORLD_TILE_SIZE),WORLD_TILE_SIZE,WORLD_TILE_SIZE};
+            if (CheckCollisionRecs(dest,visible))
+                DrawTexturePro(collisionSparkSheet_,{static_cast<float>(*frame*16),0,16,16},dest,{0,0},0,WHITE);
+        }
     }
     EndMode2D();
     EndScissorMode();
@@ -327,7 +683,7 @@ void GameView::Draw(const char* status) const {
         const auto mini = GetMinimapMapRect();
         const float cell = mini.width / mapLength;
         for (int y = 0; y < mapLength; ++y) for (int x = 0; x < mapLength; ++x) {
-            const auto tile = static_cast<TileType>(arena_[y][x] - '0');
+            const auto tile = map[x][y];
             const Color color = tile == wall ? UIColors::MinimapWall :
                                 tile == weakwall ? UIColors::MinimapBox : UIColors::MinimapGrass;
             DrawRectangleRec({mini.x + x * cell, mini.y + y * cell, cell, cell}, color);
@@ -340,5 +696,35 @@ void GameView::Draw(const char* status) const {
         if (const auto self = GetMinimapPlayerPosition())
             DrawRectangleRec({std::round(self->x - 3), std::round(self->y - 3), 6, 6}, UIColors::LocalPlayer);
     }
-    centeredLabel(status, 692);
+    centeredLabel(status, 692, statusColor);
+    if (LocalPlayerDead(state_)) {
+        const bool choosing = watched < 0;
+        const bool showDeathOverlay=choosing && !GetDeathRender(state_.localSlot);
+        if (showDeathOverlay) {
+            DrawRectangle(0, 0, 960, 720, deathShade);
+            const auto message = [&](const char* text, float y, float size) {
+                const auto measured = MeasureTextEx(font_, text, size, 2);
+                DrawTextEx(font_, text, {std::round((960 - measured.x) / 2), y}, size, 2, UIColors::Background);
+            };
+            message("DEAD", 312, 48);
+            bool any = false;
+            for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) any = any || CanSpectate(state_, p);
+            message(any ? "CHOOSE A PLAYER TO SPECTATE" : "NO PLAYERS TO SPECTATE", 380, 16);
+        }
+        // Render the selector AFTER the mask so the controls stay readable/clickable.
+        DrawTextEx(font_, "SPECTATE", {800, 232}, 16, 2,
+                   showDeathOverlay ? UIColors::Background : UIColors::Text);
+        DrawTextEx(font_, "CLICK / 1-4", {800, 252}, 12, 2,
+                   showDeathOverlay ? UIColors::Background : UIColors::SecondaryText);
+        if (decoration != decorations.end()) {
+            for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) if (CanSpectate(state_, p)) {
+                if (p == watched) {
+                    const auto b = SpectatorButtonBounds(p);
+                    DrawRectangleRec({b.x - 3, b.y - 3, b.width + 6, b.height + 6}, UIColors::LocalPlayer);
+                }
+                decoration->second.spectatorButtons[p]->Draw();
+            }
+            if (!choosing) decoration->second.deathScreenButton->Draw();
+        }
+    }
 }

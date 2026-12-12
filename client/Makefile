@@ -1,18 +1,12 @@
-CC = cc
-UNP_DIR = ../unpv13e
-CPPFLAGS = -Iinclude -I.. -I$(UNP_DIR)/lib
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
-MAP_PATH := $(abspath $(MAKEFILE_DIR)/../maps/arena.txt)
-CPPFLAGS += -DMAP_PATH='"$(MAP_PATH)"'
-CFLAGS = -Wall -Wextra
-UNP_LIB = $(UNP_DIR)/libunp.a
+PROJECT_DIR := $(abspath $(MAKEFILE_DIR)/..)
+BUILD_DIR ?= $(PROJECT_DIR)/build
+CMAKE ?= cmake
 
-SRCS = $(wildcard src/*.c)
-HEADERS = $(wildcard include/*.h) ../common.h
+main:
+	$(CMAKE) -S "$(PROJECT_DIR)" -B "$(BUILD_DIR)"
+	$(CMAKE) --build "$(BUILD_DIR)" --target client_main
 
-main: $(SRCS) $(HEADERS) $(UNP_DIR)/lib/unp.h $(UNP_LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRCS) $(UNP_LIB)
-
-.PHONY: clean
+.PHONY: main clean
 clean:
-	rm -f main
+	rm -f "$(MAKEFILE_DIR)main"

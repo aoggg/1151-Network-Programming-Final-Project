@@ -10,10 +10,8 @@ void init_client(ClientState *client) {
     client->state = Wait_For_Join; 
     client->room_id = -1;
     client->player_id = -1;
-    client->room_members = 0;
     client->is_ready = 0;
     client->present = 0;
-    client->locked_character = 0;
     for (int i = 0; i < ROOM_MAX_PLAYERS; i++) {
         client->character_id[i] = -1;
         client->players[i] = (GamePlayer){
@@ -31,6 +29,11 @@ void init_client(ClientState *client) {
             .y = -1
         };
     }
+    client->exploding_bomb_id = -1;
+    client->explosion_finished = 0;
+    client->effect_count = 0;
+    client->last_move_player_id = -1;
+    client->collision_count = 0;
 }
 
 int init_map(ClientState *client) {
@@ -70,6 +73,34 @@ int init_map(ClientState *client) {
     return 0;
 }
 
+int valid_character(int id, const ClientState *client) {
+    if (id < 0 || id >= ROOM_CHARACTER_COUNT) {
+        output_error("invalid character id");
+        return 0;
+    }
+    if (client->player_id == -1) {
+        output_error("not in room");
+        return 0;
+    }
+    if (client->character_id[client->player_id] != -1) {
+        output_error("already selected");
+        return 0;
+    }
+    int locked = 0;
+    for (int i = 0; i < ROOM_MAX_PLAYERS; i++) {
+        if (client->character_id[i] == id) {
+            locked = 1;
+            break;
+        }
+    }
+    if (locked) {
+        output_error("character already locked");
+        return 0;
+    }
+    return 1;
+}
+
+
 int valid_id(int id, ClientState *client) {
     if (id < 0 || id >= ROOM_MAX_PLAYERS) {
         output_error("invalid player id");
@@ -88,7 +119,7 @@ int valid_address(int x, int y) {
     return 1;
 }
 
-int valid_player_address(int id, int x, int y, ClientState *client) {
+int valid_player_address(int x, int y, ClientState *client) {
     if (!valid_address(x, y)) return 0;
 
     if (client->map[x][y] == road) return 1;

@@ -17,7 +17,7 @@ void handle_ok(const char *msg, ClientState *client) {
             &(client->room_id), &(client->player_id)) != 2) {
                 output_error("ROOM_CREATE: invalid format");
                 return;
-            }
+        }
     }
 
     else if (strcmp(type, "ROOM_JOIN") == 0) {
@@ -28,11 +28,28 @@ void handle_ok(const char *msg, ClientState *client) {
             }
     }
 
+    else if (strcmp(type, "ROOM_LEAVE") == 0) {
+        int room_id;
+        if (sscanf(msg, "OK ROOM_LEAVE %d", &room_id) != 1) {
+            output_error("ROOM_LEAVE: invalid format");
+            return;
+        }
+        if (room_id != client->room_id) {
+            output_error("ROOM_LEAVE: not in this room");
+            return;
+        }
+        init_client(client);
+    }
+
     else if (strcmp(type, "READY") == 0) {
         client->is_ready |= (1 << client->player_id);
     }
 
+    else if (strcmp(type, "SELECT") == 0) return;
+
     else if (strcmp(type, "MOVE") == 0) return;
+
+    else if (strcmp(type, "PUT_BOMB") == 0) return;
 }
 
 void handle_error(const char *msg) {
@@ -108,7 +125,6 @@ void handle_room_members(const char *msg, ClientState *client) {
 
     client->present = present;
     client->is_ready = client->is_ready & present;
-    client->room_members = count;
 }
 
 void handle_state_change(const char *msg, ClientState *client) {
@@ -145,14 +161,7 @@ void handle_player_selected(const char *msg, ClientState *client) {
 
     if (!valid_id(player_id, client)) return;
 
-    if (locked) {
-        client->character_id[player_id] = character_id;
-        client->locked_character |= (1 << character_id);
-    }
-    else {
-        client->character_id[player_id] = -1;
-        client->locked_character &= ~(1 << character_id);
-    }
+    client->character_id[player_id] = locked ? character_id : -1;
 }
 
 void handle_player_ready(const char *msg, ClientState *client) {
@@ -209,5 +218,7 @@ void handle_server_message(const char *msg, ClientState *client) {
         handle_wall_break(msg, client);
     }
 
-    output_client_state(client);
+    else if (strcmp(type, "EXPLODES_AT") == 0) {
+        handle_explosion(msg, client);
+    }
 }

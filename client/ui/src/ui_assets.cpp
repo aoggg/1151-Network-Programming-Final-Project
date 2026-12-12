@@ -9,7 +9,11 @@ bool UiAssets::Load() {
         "擁有兩條生命，比其他角色多一次生存機會。"
         "使用傳送門，在地圖上的不同位置之間快速移動。"
         "短時間內隨機打亂其他玩家的 WASD 方向對應。"
-        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz /.-?':·,", &count);
+        "規劃：按 Q 隱形，暫時讓其他玩家看不見你。"
+        "規劃：被動擁有額外生命。"
+        "規劃：按 Q 放置傳送門；再次按 Q，傳回先前放置的位置。"
+        "規劃：按 Q 暫時打亂其他玩家的移動方向。"
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz /.-?!':·,", &count);
     // raylib sizes by ascent minus descent, not the design's nominal pixel size.
     // These fonts have line heights 16/12/14 for the 12/8/10px designs respectively.
     // Loading at those heights maps each design pixel to one atlas pixel.
@@ -74,6 +78,7 @@ bool UiAssets::Load() {
         }
         sprite.standingFrame = {0, 0, 24, 24};
         sprite.scale = 4;
+        if (sprite.texture.id) SetTextureFilter(sprite.texture, TEXTURE_FILTER_POINT);
     }
     return true;
 }

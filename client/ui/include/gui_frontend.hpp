@@ -3,39 +3,52 @@
 #include "main_menu.hpp"
 #include "game_view.hpp"
 #include "ui_assets.hpp"
+#include "client/include/gui_entry.h"
+#include <unordered_set>
 
-// GUI-facing data only. The future adapter supplies validated snapshots; no sockets,
-// raw messages or wire commands belong to this interface.
-enum class GuiScreen { Menu, Lobby, Selection, Game };
-enum class GuiActionType { None, CreateRoom, JoinRoom, LeaveRoom, Ready, ConfirmCharacter, CancelCharacter, Move };
-struct GuiAction {
-    GuiActionType type = GuiActionType::None;
-    int roomId = -1;
-    CharacterId character = CharacterId::Coral;
-    direction moveDirection = down;
-};
 struct GuiFrame {
-    GuiScreen screen = GuiScreen::Menu;
+    GuiScreenId screen = GUI_MENU;
     LobbyState lobby;
     CharacterSelectionState selection;
     GameViewState game;
-    std::string status;
+    GuiPermissions allowed{};
+    std::optional<double> selectionDeadline;
+    std::string status = "WAITING FOR C CLIENT";
     bool joinError = false;
+    Color statusColor = UIColors::SecondaryText;
+    GuiErrorPopup error{};
 };
 class GuiFrontend {
 public:
     explicit GuiFrontend(UiAssets& assets);
-    bool Load();
+    bool Load(); // Assets only; formal GUI never opens an arena file.
     void Unload();
-    // Apply EACH received snapshot in order, not just the last position in a batch.
-    // newStage explicitly resets presentation timing; normal snapshots don't.
     void ApplyFrame(const GuiFrame& frame, bool newStage = false);
-    GuiAction Update();
+    std::vector<GuiEffectEvent> TakePendingEffects();
+    std::vector<GuiIntent> Update();
     void Draw() const;
+    GuiScreenId GetScreen() const { return screen_; }
+    bool IsErrorPopupVisible() const;
+    std::optional<int> GetSelectionSecondsRemaining() const { return selection_.GetSecondsRemaining(); }
 private:
-    GuiFrame frame_;
+    GuiScreenId screen_ = GUI_MENU;
+    std::string status_;
+    Color statusColor_ = UIColors::SecondaryText;
+    GuiErrorPopup error_{};
     MainMenu menu_;
     Lobby lobby_;
     CharacterSelection selection_;
+    CharacterReveal reveal_;
     GameView game_;
+    Button errorOk_;
+    Font& popupBaseFont_;
+    Font popupFont_{}; // Same Fusion Pixel font, atlas includes the supplied error text.
+    std::string popupText_;
+    std::unordered_set<std::uint64_t> dismissedErrors_;
+    int popupScroll_ = 0;
+    float popupWheel_ = 0;
+    bool inSelectionPhase_ = false;
+    std::uint64_t selectionStage_ = 0;
+    std::optional<double> selectionEstimateDeadline_;
+    void DrawErrorPopup() const;
 };

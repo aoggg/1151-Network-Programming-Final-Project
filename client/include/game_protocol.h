@@ -9,4 +9,6 @@ void handle_bomb_event(const char *msg, ClientState *client);
 
 void handle_wall_break(const char *msg, ClientState *client);
 
+void handle_explosion(const char *msg, ClientState *client);
+
 #endif

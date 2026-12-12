@@ -17,7 +17,27 @@ int connect_to_server(const char *ip) {
     return sockfd;
 }
 
-int network_receive(int sockfd, NetworkReceiveBuffer *recv, ClientState *client) {
+static int process_buffer_lines(NetworkReceiveBuffer *recv, ClientState *client) {
+    int processed = 0;
+    char *newline;
+
+    while ( (newline = memchr(recv->buffer, '\n', recv->used)) != NULL) {
+        size_t len = (size_t)(newline - recv->buffer);
+        recv->buffer[len] = '\0';
+        handle_server_message(recv->buffer, client);
+
+        size_t consumed = len + 1;
+        recv->used -= consumed;
+        memmove(recv->buffer, recv->buffer + consumed, recv->used);
+        processed = 1;
+
+        if (client->explosion_finished) break;
+    }
+    
+    return processed;
+}
+
+static int network_receive(int sockfd, NetworkReceiveBuffer *recv, ClientState *client) {
     int n;
     size_t available = sizeof(recv->buffer) - 1 - recv->used;
 
@@ -26,25 +46,23 @@ int network_receive(int sockfd, NetworkReceiveBuffer *recv, ClientState *client)
         return -1;
     }
 
-    if ( (n = Read(sockfd, recv->buffer + recv->used, available)) == 0) {
+    do {
+        n = read(sockfd, recv->buffer + recv->used, available);
+    } while (n < 0 && errno == EINTR);
+
+    if (n < 0) {
+        output_error(strerror(errno));
+        return -1;
+    }
+
+    if (n == 0) {
         output_error("server disconnected");
         return n;
     }
 
     recv->used += n;
 
-    char *newline;
-    while ( (newline = memchr(recv->buffer, '\n',
-            recv->used)) != NULL) {
-        size_t len = (size_t) (newline - recv->buffer);
-        recv->buffer[len] = '\0';
-        
-        handle_server_message(recv->buffer, client);
-
-        size_t consumed = len + 1;
-        recv->used -= consumed;
-        memmove(recv->buffer, recv->buffer + consumed, recv->used);
-    }
+    process_buffer_lines(recv, client); 
 
     return n;
 }
@@ -59,29 +77,44 @@ int network_sent(int sockfd, const char *command) {
     return 0;
 }
 
-void xchg_msg(FILE *fp, int sockfd, ClientState *client) {
-    int maxfdp1;
-    fd_set rset;
-    char sendline[MAXLINE];
-    NetworkReceiveBuffer recv = {0};
-    int n;
+void action_fn(int sockfd, int action, int value) {
+    char command[MAXLINE];
+    if (action == 1)
+        sprintf(command, "ROOM_CREATE\n");
+    else if (action == 2)
+        sprintf(command, "ROOM_JOIN %d\n", value);
+    else if (action == 3)
+        sprintf(command, "ROOM_LEAVE\n");
+    else if (action == 4)
+        sprintf(command, "READY\n");
+    else if (action == 5)
+        sprintf(command, "SELECT %d\n", value);
+    else if (action == 7)
+        sprintf(command, "MOVE %d\n", value);
+    else if (action == 8)
+        sprintf(command, "PUT_BOMB\n");
+    else return;
 
-    FD_ZERO(&rset);
+    network_sent(sockfd, command);
+}
 
-    for (;;) {
-        FD_SET(fileno(fp), &rset);
-        FD_SET(sockfd, &rset);
-        maxfdp1 = max(fileno(fp), sockfd) + 1;
-        Select(maxfdp1, &rset, NULL, NULL, NULL);
+int network_poll(int sockfd, NetworkReceiveBuffer *recv,
+                 ClientState *client) {
+                    
+    if (process_buffer_lines(recv, client)) return 1;
+    
+    fd_set readfds;
+    FD_ZERO(&readfds);
+    FD_SET(sockfd, &readfds);
 
-        if (FD_ISSET(sockfd, &rset)) {
-            if ( (n = network_receive(sockfd, &recv, client)) <= 0) return;
-        }
-        
-        if (FD_ISSET(fileno(fp), &rset)) {
-            if (Fgets(sendline, MAXLINE, fp) == NULL)
-                return;
-            if (network_sent(sockfd, sendline) < 0) return;
-        }
-    }
+    struct timeval timeout = {0, 0};
+    int ready = select(sockfd + 1, &readfds, NULL, NULL, &timeout);
+
+    if (ready < 0) return errno == EINTR ? 1 : -1;
+    if (ready == 0) return 1;
+
+    int n = network_receive(sockfd, recv, client);
+    if (n <= 0) return n;
+
+    return 1;
 }
