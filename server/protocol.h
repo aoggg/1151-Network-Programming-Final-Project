@@ -54,11 +54,8 @@ int protocol_format_room_entered(char *output, size_t capacity,
 int protocol_format_error(char *output, size_t capacity,
                           const char *request, const char *error_code);
 int protocol_format_room_members(char *output, size_t capacity,
-                                 int room_id, const int *member_ids,
-                                 size_t member_count);
-int protocol_format_room_return_members(char *output, size_t capacity,
-                                 int room_id, const int *member_ids,
-                                 size_t member_count);
+                                 int room_id, const int *member_ids);
+int protocol_format_room_return_members(char *output, size_t capacity, const int *member_ids);
 int protocol_format_player_ready(char *output, size_t capacity,
                                  int member_id, int ready);
 int protocol_format_player_selected(char *output, size_t capacity,
@@ -89,4 +86,13 @@ int protocol_format_player_draw(char *output, size_t capacity,
                                 int member_cnt, int *member_arr);
 int protocol_format_rank(char *output, size_t capacity, int *member_arr);
 int protocol_format_kick(char *output, size_t capacity);
+int protocol_format_passive_skill_use(char *output, size_t capacity);
+int protocol_format_other_player_skill_use(char *output, size_t capacity, int member_id, SkillType type);
+int protocol_format_other_player_skill_end(char *output, size_t capacity, int member_id, SkillType type);
+int protocol_format_skill_end(char *output, size_t capacity);
+int protocol_format_skill_cd_end(char *output, size_t capacity);
+int protocol_format_skill_affected(char *output, size_t capacity, SkillType type);
+int protocol_format_skill_affected_end(char *output, size_t capacity, SkillType type);
+int protocol_format_portal_put(char *output, size_t capacity, int posx, int posy);
+
 #endif

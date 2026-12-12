@@ -143,6 +143,15 @@ SELECT <character_id>\n
 
 目前合法 character_id 為 0 到 3，且同房角色不能重複。SELECT 成功後會立即鎖定。
 
+每個角色對應一個技能（詳見 2.9）：
+
+| character_id | 技能 | 類型 |
+|---:|---|---|
+| 0 | 隱形 INVISIBLE | 主動 |
+| 1 | 額外一條命 EXTRA_LIFE | 被動 |
+| 2 | 傳送 TELEPORT | 主動 |
+| 3 | 操作調換 CHANGE_DIRECTION | 主動 |
+
 成功：
 
 ~~~text
@@ -212,7 +221,9 @@ ERROR MOVE INVAILD_MOVE\n
 | 錯誤碼 | 情況 |
 |---|---|
 | INVAILD_STATE | 玩家處於暈眩（dizzy）或已死亡。 |
-| INVAILD_MOVE | 目標格超出地圖（0 到 19 以外）或不是空地（牆、可破壞牆或炸彈）。 |
+| INVAILD_MOVE | 目標格超出地圖（0 到 19 以外）或不是空地（牆、可破壞牆或炸彈）。隱形中的玩家可以走上炸彈格（見 2.9）。 |
+
+受到操作調換（CHANGE_DIRECTION）影響時，Server 會先把 direction 換成對應的實際方向再移動，MOVE_TO 的座標是實際移動的結果。
 
 ### 2.7 放置炸彈
 
@@ -255,7 +266,7 @@ ERROR PUT_BOMB MAX_BOMB\n
 RETURN\n
 ~~~
 
-不帶參數。遊戲結束（STATE_CHANGE_TO 6）後的 **10 秒回房期**內使用，表示玩家從結算畫面回到房間。
+不帶參數。遊戲結束、收到 STATE_CHANGE_TO 0 後的 **10 秒回房期**內使用，表示玩家從結算畫面回到房間。
 
 成功：
 
@@ -268,7 +279,7 @@ OK RETURN\n
 1. **已經回房的成員**（包含自己）收到最新的回房名單 RETURN_MEMBERS（見 3.13）。還沒回房的人不會收到。
 2. **只有剛回房的這個人**會收到其他已 Ready 成員的狀態，每位一則 `PLAYER_READY <member_id> 1`（與 2.2 新加入房間時相同）。
 
-注意：回房期內有人 READY 時，PLAYER_READY 會廣播給房內所有成員（包含還沒回房的人），所以剛回房的人可能已經收過同一則。Client 應把 PLAYER_READY 當成「設定狀態」處理，重複收到不影響結果。
+回房期內，ROOM_MEMBERS、PLAYER_READY、RETURN_MEMBERS 都**只送給已回房的成員**，名單也只列出已回房的成員；還在結算畫面的人收不到房間的任何更新。回房時再以 RETURN_MEMBERS 與補送的 PLAYER_READY 取得最新狀態。STATE_CHANGE_TO 不受此限制，所有成員都會收到。
 
 回房後才能 READY（見 2.4）。成員 id 不變。
 
@@ -290,6 +301,57 @@ ERROR RETURN ROOM_ERROR\n           ← 已經回房過（包含回房期以外�
 ~~~
 
 已經回房再送 RETURN 目前回 ROOM_ERROR（尚未給專用錯誤碼）。
+
+### 2.9 使用技能
+
+~~~text
+SKILL\n
+~~~
+
+不帶參數，使用自己角色的技能。SKILL 只在 Game_Start 狀態合法。
+
+操作被 Server 接受時：
+
+~~~text
+OK SKILL\n
+~~~
+
+接著依技能不同，Server 會送出 3.14 的訊息。
+
+可能的錯誤：
+
+~~~text
+ERROR SKILL NOT_IN_ROOM\n
+ERROR SKILL INVALID_ROOM_STATE\n
+ERROR SKILL INVAILD_PLAYER\n
+ERROR SKILL INVAILD_STATE\n
+ERROR SKILL SKILL_NOT_ENABLE\n
+ERROR SKILL SKILL_USING\n
+ERROR SKILL NOT_ACTIVE_SKILL\n
+~~~
+
+| 錯誤碼 | 情況 |
+|---|---|
+| INVAILD_STATE | 玩家處於暈眩（dizzy）或已死亡。 |
+| SKILL_NOT_ENABLE | 技能冷卻中；或傳送時傳送門上有其他玩家或炸彈（傳送門保留，可稍後再試）。 |
+| SKILL_USING | 隱形或操作調換仍在持續中。 |
+| NOT_ACTIVE_SKILL | EXTRA_LIFE 是被動技能，不能手動使用。 |
+
+各技能規則：
+
+| 技能 | 持續 | 冷卻 | 規則 |
+|---|---|---|---|
+| 隱形 INVISIBLE | 8 秒 | 結束後 15 秒 | 隱形期間不與任何玩家碰撞（自己撞別人、別人撞自己都不會發生），也可以走上炸彈格。結束時若與其他存活玩家同格或站在炸彈上，Server 會把他移到最近的空地（見下方）。 |
+| 額外一條命 EXTRA_LIFE | — | 每局一次 | 第一次被炸到時不會死亡，暈眩中也有效。同一輪被多顆炸彈波及只算一次。之後再被炸到就照常死亡。 |
+| 傳送 TELEPORT | — | 放傳送門後 20 秒 | 第一次 SKILL 在腳下放傳送門；第二次 SKILL 傳送回傳送門並移除它。傳送門沒有時間限制。冷卻從**放傳送門**開始計算：傳送時若已超過 20 秒，傳送後立即收到 SKILL_CD_END。 |
+| 操作調換 CHANGE_DIRECTION | 10 秒 | 結束後 25 秒 | 其他所有玩家的四個方向被打亂成一個隨機的一對一對應，持續期間固定不變；使用者自己不受影響。 |
+
+隱形結束時的位置調整：
+
+- 只有結束隱形的玩家會被移動，其他人不動。
+- 從目前位置用 BFS 往外找，只經過空地（不穿過牆、可破壞牆、炸彈），方向順序為上、下、左、右；找到的第一個沒有存活玩家的空地就是新位置。
+- 原本那格是空地且沒有和人重疊時不移動；找不到任何空地時也留在原地。
+- 移動時 Server 以 PLAYER <member_id> MOVE_TO <x> <y> 廣播新位置，新位置不一定與原位置相鄰。
 
 ## 3. Server 主動訊息
 
@@ -316,8 +378,9 @@ ROOM_MEMBERS <room_id> <member_count> <member_id...>\n
 
 - 範圍為 0 到 3。
 - 不是 fd，也不是 Network Client slot。
-- 玩家仍在房間時保持不變，即使 Server 壓縮內部 Room 陣列。
-- 玩家離房後，空出的 ID 可以由之後加入的玩家重用。
+- 玩家仍在房間時保持不變；其他人離開不會讓別人的 ID 改變。
+- 玩家離房後，空出的 ID 可以由之後加入的玩家重用；新加入的玩家拿到目前最小的空 ID。
+- 名單依 member ID 由小到大排列，ID 可能不連續（例如 ROOM_MEMBERS 0 2 0 2）。
 
 範例：
 
@@ -351,13 +414,13 @@ STATE_CHANGE_TO <state>\n
 
 | state | 名稱 | 用途 |
 |---:|---|---|
-| 0 | Wait_For_Join | 等待玩家加入與 Ready。遊戲結束後不會送 0，Server 直接以 6 表示回房期開始（見下方說明）。 |
+| 0 | Wait_For_Join | 等待玩家加入與 Ready。遊戲結束約 3 秒後也會送 0，表示 10 秒回房期開始（見 2.8）；此時 Client 應留在結算畫面，等 RETURN 成功才切到房間畫面。 |
 | 1 | Select_Character | 玩家選角，最長約 10 秒。 |
 | 2 | Select_Character_Countdown | 選角完成後約 2 秒過場。 |
 | 3 | Game_Start_Countdown | 遊戲開始前約 3 秒倒數。 |
 | 4 | Game_Start | 遊戲操作階段，MOVE、PUT_BOMB 在此階段合法。 |
 | 5 | Game_End_Countdown | 勝負已定，約 3 秒結算過場（見 3.11）。MOVE、PUT_BOMB 不再合法。 |
-| 6 | Game_End | 遊戲結束，進入結算畫面並開始 10 秒回房期（見 2.8）。**Server 內部此時已是 Wait_For_Join**，下一次狀態變化是開局的 STATE_CHANGE_TO 1。 |
+| 6 | Game_End | 目前不使用，Server 不會送出。 |
 
 目前已驗證流程：
 
@@ -371,7 +434,7 @@ STATE_CHANGE_TO <state>\n
 → STATE_CHANGE_TO 4
 → ……遊戲進行，剩下 1 人或全員死亡
 → STATE_CHANGE_TO 5、勝負與名次（見 3.11）
-→ 約 3 秒後 STATE_CHANGE_TO 6（回房期開始）
+→ 約 3 秒後 STATE_CHANGE_TO 0（回房期開始）
 → 各自 RETURN、READY；回房期結束時未回房者收到 KICK
 → 留下的人全部 READY（至少 2 人）→ STATE_CHANGE_TO 1，進入下一局
 ~~~
@@ -399,26 +462,30 @@ PLAYER <member_id> MOVE_TO <x> <y>\n
 
 同一則訊息也用來告知初始位置：房間進入 Game_Start_Countdown 時，Server 在 STATE_CHANGE_TO 3 之後，向房內所有 Client 為每位玩家各送一則 MOVE_TO，其座標即為出生點。這些訊息不是玩家的移動操作，Client 應直接把角色放在該位置，不要播放移動動畫。
 
-出生點依成員在房內的順序（不是 member ID）分配：
+出生點依 member ID 分配：
 
-| 房內順序 | 出生點 (x, y) |
+| member ID | 出生點 (x, y) |
 |---:|---|
-| 第 1 位 | (0, 0) |
-| 第 2 位 | (19, 0) |
-| 第 3 位 | (0, 19) |
-| 第 4 位 | (19, 19) |
+| 0 | (0, 0) |
+| 1 | (19, 0) |
+| 2 | (0, 19) |
+| 3 | (19, 19) |
 
 範例：房內有 member 0 與 member 2（member 1 已離開）：
 
 ~~~text
 STATE_CHANGE_TO 3\n
 PLAYER 0 MOVE_TO 0 0\n
-PLAYER 2 MOVE_TO 19 0\n
+PLAYER 2 MOVE_TO 0 19\n
 ~~~
+
+遊戲中 MOVE_TO 也用於傳送與隱形結束時的位置調整（見 2.9、3.14），這兩種情況新位置可能不與原位置相鄰，Client 應直接把角色放到新座標。
 
 ### 3.7 玩家碰撞
 
 當 MOVE 進入其他玩家所在格時，Server 將這次操作視為已接受，先回覆：
+
+（移動者或該格玩家處於隱形時不會碰撞，移動者直接進入該格，只會收到一般的 MOVE_TO。）
 
 ~~~text
 OK MOVE\n
@@ -569,13 +636,13 @@ bomb 1 本身 (2,0) 與範圍內的 (1,0)、(0,0) 都已經在 bomb 0 那組送�
 STATE_CHANGE_TO 5\n
 PLAYER <member_id> WIN\n                    ← 只有一位第 1 名時
 DRAW <n> PLAYER <member_id> ... <member_id>\n  ← n 位並列第 1 名時（n = 2 到 4），member_id 由小到大
-PLAYER 0 RANK <r0> PLAYER 1 RANK <r1> PLAYER 2 RANK <r2> PLAYER 3 RANK <r3>\n
+RANKING PLAYER 0 RANK <r0> PLAYER 1 RANK <r1> PLAYER 2 RANK <r2> PLAYER 3 RANK <r3>\n
 ~~~
 
 WIN 與 DRAW 只會出現其中一則。約 3 秒後：
 
 ~~~text
-STATE_CHANGE_TO 6\n
+STATE_CHANGE_TO 0\n
 ~~~
 
 名次規則：
@@ -583,7 +650,7 @@ STATE_CHANGE_TO 6\n
 - 名次 = 1 + 比你晚死的人數（存活者算最晚）。存活者為第 1 名。
 - 同一輪死亡的玩家名次相同，**包含連鎖爆炸**：被到期炸彈炸死的人和被它連鎖引爆的炸彈炸死的人算同一輪，結果是平手，不是後者獲勝。
 - 名次採「並列後跳號」：例如兩人並列第 1，下一位是第 3 名。
-- RANK 一律列出 member 0 到 3；該位置沒有玩家時名次為 0。
+- RANKING 一律列出 member 0 到 3；該位置沒有玩家時名次為 0。
 - 遊戲中斷線的玩家（不論斷線前是否已死亡）名次為 0，不列入排名，見 3.12。
 - 全員在同一輪死亡時，所有人並列第 1，送 DRAW。
 
@@ -591,7 +658,7 @@ STATE_CHANGE_TO 6\n
 
 - MOVE、PUT_BOMB 回覆 ERROR ... INVALID_ROOM_STATE。
 - 場上尚未爆炸的炸彈不會再爆炸，也不會再送爆炸訊息。
-- 約 3 秒後 STATE_CHANGE_TO 6，開始 10 秒回房期，回房流程見 2.8。
+- 約 3 秒後 STATE_CHANGE_TO 0，開始 10 秒回房期，回房流程見 2.8。
 
 範例一：兩人局，member 0 被自己的炸彈炸死：
 
@@ -606,8 +673,8 @@ PLAYER 0 DIE\n
 BOMB 0 EXPLODES_END\n
 STATE_CHANGE_TO 5\n
 PLAYER 1 WIN\n
-PLAYER 0 RANK 2 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
-STATE_CHANGE_TO 6\n         ← 約 3 秒後
+RANKING PLAYER 0 RANK 2 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
+STATE_CHANGE_TO 0\n         ← 約 3 秒後
 ~~~
 
 範例二：兩人在同一輪死亡（同一顆炸彈，或連鎖的不同炸彈）：
@@ -616,7 +683,7 @@ STATE_CHANGE_TO 6\n         ← 約 3 秒後
 ……該輪所有爆炸訊息……
 STATE_CHANGE_TO 5\n
 DRAW 2 PLAYER 0 1\n
-PLAYER 0 RANK 1 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
+RANKING PLAYER 0 RANK 1 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
 ~~~
 
 範例三：三人局，member 0 先死，member 1 之後死，member 2 存活：
@@ -624,7 +691,7 @@ PLAYER 0 RANK 1 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
 ~~~text
 STATE_CHANGE_TO 5\n
 PLAYER 2 WIN\n
-PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
+RANKING PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 ~~~
 
 若 member 0、1 在同一輪死亡、member 2 存活，則名次為 2、2、1。
@@ -635,11 +702,11 @@ PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 
 | 斷線時的房間狀態 | 留下的成員收到 | 說明 |
 |---|---|---|
-| 0 Wait_For_Join | ROOM_MEMBERS | 與 ROOM_LEAVE 相同。斷線的是房主時，房主轉移給名單中的第一位。 |
+| 0 Wait_For_Join | ROOM_MEMBERS | 與 ROOM_LEAVE 相同。 |
 | 1 Select_Character、2 Select_Character_Countdown | ROOM_MEMBERS；若只剩 1 人，接著 STATE_CHANGE_TO 0 | 剩 2 人以上時照常繼續。退回等待狀態的規則見 3.5。 |
 | 3 Game_Start_Countdown、4 Game_Start | ROOM_MEMBERS；若存活者因此 ≤ 1 人，同一輪接著送出遊戲結束訊息（3.11） | 斷線玩家從遊戲中移除：角色不再存在、不參與碰撞、名次為 0。**不會送 PLAYER DIE。** 他放在場上的炸彈仍會照常爆炸。 |
-| 5 Game_End_Countdown | ROOM_MEMBERS | 已送出的 RANK 不會更新。 |
-| 6 回房期 | ROOM_MEMBERS | 與等待狀態離房相同；若斷線後剩下的人都已回房並 READY（至少 2 人），不會自動開局，需等回房期結束或有人再 READY。 |
+| 5 Game_End_Countdown | ROOM_MEMBERS | 已送出的 RANKING 不會更新。 |
+| 0 回房期 | ROOM_MEMBERS（只送給已回房的人） | 與等待狀態離房相同；若斷線後剩下的人都已回房並 READY（至少 2 人），不會自動開局，需等回房期結束或有人再 READY。 |
 
 其他規則：
 
@@ -653,8 +720,8 @@ PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 ROOM_MEMBERS 0 1 0\n
 STATE_CHANGE_TO 5\n
 PLAYER 0 WIN\n
-PLAYER 0 RANK 1 PLAYER 1 RANK 0 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
-STATE_CHANGE_TO 6\n         ← 約 3 秒後
+RANKING PLAYER 0 RANK 1 PLAYER 1 RANK 0 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
+STATE_CHANGE_TO 0\n         ← 約 3 秒後
 ~~~
 
 斷線專用訊息（例如 PLAYER <member_id> DISCONNECT）尚在討論，目前未實作。
@@ -686,7 +753,7 @@ KICK\n
 member 1 送 RETURN：
   → member 1 收到 OK RETURN、RETURN_MEMBERS 1 1
 member 1 送 READY：
-  → 全員（包含還沒回房的 member 0、2）收到 PLAYER_READY 1 1
+  → 只有已回房的 member 1 收到 PLAYER_READY 1 1（member 0、2 還沒回房，收不到）
 member 2 送 RETURN：
   → member 2 收到 OK RETURN；member 1、2 收到 RETURN_MEMBERS 2 1 2
   → member 2 另外收到 PLAYER_READY 1 1（已 Ready 成員的狀態）
@@ -695,6 +762,63 @@ member 2 送 READY：
 回房期結束：
   → member 0 收到 KICK
   → member 1、2 收到 ROOM_MEMBERS 0 2 1 2、STATE_CHANGE_TO 1
+~~~
+
+### 3.14 技能訊息
+
+| 訊息 | 收到的人 | 時機 |
+|---|---|---|
+| `PLAYER_SKILL_USE <member_id> INVISIBLE` | 使用者以外的人 | 使用隱形 |
+| `PLAYER_SKILL_END <member_id> INVISIBLE` | 使用者以外的人 | 隱形結束 |
+| `SKILL_AFFECTED CHANGE_DIRECTION` | 使用者以外的人 | 使用操作調換，自己的方向開始被打亂 |
+| `SKILL_AFFECTED_END CHANGE_DIRECTION` | 使用者以外的人 | 操作調換結束，方向恢復 |
+| `PORTAL_PUT_AT <x> <y>` | 只有使用者 | 放下傳送門 |
+| `PLAYER <member_id> MOVE_TO <x> <y>` | 所有人 | 傳送成功；或隱形結束時被移到空地 |
+| `PASSIVE_SKILL_USE` | 只有使用者 | EXTRA_LIFE 生效（這次被炸沒有死） |
+| `SKILL_END` | 只有使用者 | 自己的隱形或操作調換結束 |
+| `SKILL_CD_END` | 只有使用者 | 冷卻結束，可以再次使用 SKILL |
+
+時間到的事件與炸彈爆炸在同一輪處理，順序為：DIZZY_RECOVER → 爆炸訊息 → 技能訊息。同一位玩家的技能訊息依序為 SKILL_END（給使用者）、PLAYER_SKILL_END 或 SKILL_AFFECTED_END（給其他人）、需要移動時再加一則 MOVE_TO。
+
+EXTRA_LIFE 生效時，爆炸訊息中不會出現該玩家的 PLAYER DIE，爆炸訊息之後使用者會收到 PASSIVE_SKILL_USE；其他人不會收到通知。
+
+範例一：member 0 使用隱形，走到 member 1 所在的 (19,0)，結束時被移到 (19,1)：
+
+~~~text
+member 0 → SKILL
+member 0 ← OK SKILL
+member 1 ← PLAYER_SKILL_USE 0 INVISIBLE
+（member 0 MOVE 3，兩人同格，不碰撞）
+所有人   ← PLAYER 0 MOVE_TO 19 0
+（約 8 秒後）
+member 0 ← SKILL_END
+member 1 ← PLAYER_SKILL_END 0 INVISIBLE
+所有人   ← PLAYER 0 MOVE_TO 19 1
+（約 15 秒後）
+member 0 ← SKILL_CD_END
+~~~
+
+範例二：member 0 傳送：
+
+~~~text
+member 0 → SKILL
+member 0 ← OK SKILL
+member 0 ← PORTAL_PUT_AT 1 0
+（member 0 走到 (4,0)）
+member 0 → SKILL
+member 0 ← OK SKILL
+所有人   ← PLAYER 0 MOVE_TO 1 0
+~~~
+
+範例三：member 0 使用操作調換：
+
+~~~text
+member 0 → SKILL
+member 0 ← OK SKILL
+其他人   ← SKILL_AFFECTED CHANGE_DIRECTION
+（約 10 秒後）
+member 0 ← SKILL_END
+其他人   ← SKILL_AFFECTED_END CHANGE_DIRECTION
 ~~~
 
 ## 4. 指令解析錯誤
@@ -725,10 +849,14 @@ ERROR COMMAND <parse_error>\n
 - 爆炸火焰格 = 該組所有 EXPLODES_AT + WALL_BREAK_AT，不需要 Client 自己計算範圍（同一輪重複的格子只會出現在第一組）；牆與玩家狀態以 WALL_BREAK_AT、PLAYER DIE 為準。
 - 一組爆炸訊息從 BOMB ... EXPLODES 開始，到 BOMB ... EXPLODES_END 結束，可以用 EXPLODES_END 判斷這顆炸彈的資料已經收齊。
 - 收到 PLAYER DIE 後，該玩家不能再操作。
-- 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 WIN 或 DRAW 以及一則 RANK 來顯示結果；以 RANK 為準，名次 0 的 member 不顯示。
-- 收到 STATE_CHANGE_TO 6 後進入結算畫面。按「回房」送 RETURN，收到 OK RETURN 才切到房間畫面；回房後才能 READY。
+- 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 WIN 或 DRAW 以及一則 RANKING 來顯示結果；以 RANKING 為準，名次 0 的 member 不顯示。
+- 遊戲結束後收到的 STATE_CHANGE_TO 0 代表回房期開始，畫面留在結算，不要切回房間。按「回房」送 RETURN，收到 OK RETURN 才切到房間畫面；回房後才能 READY。
 - 收到 KICK 後畫面可以不動，「回房」改送 ROOM_JOIN <原本的 room_id>，收到 OK ROOM_JOIN 才切到房間畫面（member id 以回覆為準）。
 - RETURN_MEMBERS 只用來顯示誰已經回房，成員名單仍以 ROOM_MEMBERS 為準。
 - 收到 STATE_CHANGE_TO 0 時，把所有成員的 Ready、角色與鎖定狀態清空（Server 不會逐一廣播 PLAYER_READY ... 0）。
 - 遊戲中收到 ROOM_MEMBERS 時，移除名單中消失的 member 的角色（斷線不會送 PLAYER DIE）。
 - 連線後若收到 SERVER_FULL，表示伺服器已滿，連線會被關閉。
+- MOVE_TO 不一定是相鄰格（傳送、隱形結束時的位置調整），收到時直接把角色放到新座標。
+- 隱形的玩家仍會收到並廣播 MOVE_TO；收到 PLAYER_SKILL_USE ... INVISIBLE 到 PLAYER_SKILL_END ... INVISIBLE 之間，由 Client 自行決定如何隱藏該角色。
+- 收到 SKILL_AFFECTED CHANGE_DIRECTION 後照常送 MOVE，實際方向由 Server 決定，以 MOVE_TO 為準。
+- 傳送門位置只有使用者知道（PORTAL_PUT_AT），傳送成功後傳送門就消失。

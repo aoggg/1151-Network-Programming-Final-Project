@@ -18,14 +18,15 @@
 #include "movement.h"
 #include "bomb.h"
 #include "map.h"
+#include "skill.h"
 
-int game_init(Game *game, int player_cnt, int *playerid);
+int game_init(Game *game, int player_cnt, int *playerid, int *character_select);
 
 int game_player_move(Game *game, direction dir, int player_id, MoveResult *res);
 
 int game_bomb_put(Game *game, int player_id, MoveResult *res);
 
-int game_skill_use(Game *game, int player_id);
+int game_skill_use(Game *game, int player_id, GameSkillResult *sk_res);
 
 int game_timeout(Game *game, GameTimeoutResult *res, struct timespec *now);
 

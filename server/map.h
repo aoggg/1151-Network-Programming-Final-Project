@@ -24,7 +24,7 @@ int map_wall_destory(Game *game, XY pos);
 
 int player_in_explode(Game *game, XY pos);
 
-int vaild_move(Game *game, XY pos, direction dir);
+int vaild_move(Game *game, XY pos, direction dir, int is_invisible);
 
 TileType map_return_type(Game *game, XY pos);
 

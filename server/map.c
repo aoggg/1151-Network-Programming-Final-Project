@@ -60,7 +60,7 @@ int player_in_explode(Game *game, XY pos){
     return -1;
 }
 
-int vaild_move(Game *game, XY pos, direction dir){
+int vaild_move(Game *game, XY pos, direction dir, int is_invisible){
     switch (dir) {
     case up:    pos.y--; break;
     case down:  pos.y++; break;
@@ -69,5 +69,6 @@ int vaild_move(Game *game, XY pos, direction dir){
     default: return 0;
     }
     if(pos.x < 0 || pos.y < 0 || pos.x >= mapLength || pos.y >= mapLength) return 0;
-    return game->map[pos.x][pos.y] == road;
+    if(is_invisible) return (game->map[pos.x][pos.y] == road || game->map[pos.x][pos.y] == bomb);
+    else return game->map[pos.x][pos.y] == road;
 }
