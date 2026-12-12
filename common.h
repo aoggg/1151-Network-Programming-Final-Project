@@ -22,10 +22,18 @@ typedef enum{
 // game 
 #define maxbomb4player 15
 #define maxbomb 60
+#define skilltype_cnt 4
 
+// // lasting time :  8 / X /  X / 10
+// // cd           : 15 / X / 20 / 25
+// extern const int skill_cd[skilltype_cnt] = {15, 0, 20, 25};
+// extern const int skill_lasting[skilltype_cnt] = {8, 0, 0, 10};
 typedef enum {
-    
-    todo
+    invisible,
+    extra_life, 
+    teleport,
+    change_direction, 
+    non = -1 //for not exist player
 } SkillType;
 
 typedef enum{
@@ -55,10 +63,11 @@ typedef struct xy{
 
 typedef struct gameplayer{
     XY pos;
-    struct timespec skill_timeout, dizzy_timeout;
-    int bomb_used, id, skill_using;
+    struct timespec skill_lasting_timeout, dizzy_timeout, skill_cd_timeout;
+    int bomb_used, id, skill_using, skill_usable, is_invisible, is_random_direction, random_direction[4];
     direction look;
     PlayerState state;
+    SkillType skill_type;
 }GamePlayer;
 
 

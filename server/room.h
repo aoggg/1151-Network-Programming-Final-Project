@@ -48,12 +48,12 @@ typedef enum {
 } RoomTimeoutResult;
 
 typedef struct{
-    int character_id, ready, locked, client_fd, member_id, return_ready;
+    int character_id, ready, locked, client_fd, return_ready;
 }Player;
 
 typedef struct{
     struct timespec timeout;
-    int room_owner_fd, timeout_used, room_id, client_cnt;
+    int timeout_used, room_id, client_cnt;
     Player player[ROOM_MAX_PLAYERS];
     State state;
     Game game;

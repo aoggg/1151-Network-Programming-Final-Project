@@ -9,3 +9,20 @@
  * 4. 使用截止時間管理持續效果及冷卻，回報技能與狀態變化。
  * 5. 處理技能互動、死亡、離線與重開時的效果清理；不直接操作 socket。
  */
+
+#ifndef SKILL_H 
+#define SKILL_H
+
+#include "unp.h"
+#include "game_types.h"
+#include "common.h"
+#include "movement.h"
+
+void skill_init(Game *game, int player_id);
+
+int skill_used(Game *game, int player_id, int call_by_user, GameSkillResult *res);
+
+int skill_timeout_reaching(Game *game, int player_id);
+
+int find_nearest_road(Game *game, int playerid, XY *moveto);
+#endif

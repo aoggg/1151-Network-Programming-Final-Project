@@ -31,8 +31,21 @@ typedef enum {
     Game_ERROR_CLOCK = -40,
     Game_ERROR_MAX_BOMB = -41,
     Game_ERROR_INVAILD_BOMB = -42, 
-    Game_ERROR_BOMB_EXIST = -43
+    Game_ERROR_BOMB_EXIST = -43,
+    Game_ERROR_SKILL_NOT_ENABLE = -44,
+    Game_ERROR_SKILL_USING = -45,
+    Game_ERROR_NOT_PASSIVE_SKILL = -46,
+    Game_ERROR_INVALID_SKILL = -47,
+    Game_ERROR_NOT_ACTIVE_SKILL = -48,
+    Game_ERROR_PASSIVE_USED = -49,
+    Game_ERROR_TIMEOUT_NONEED = -50
 } GameResult;
+
+typedef struct{
+    SkillType type;
+    int is_success, need_teleport;
+    XY portal_pos;
+}GameSkillResult;
 
 typedef struct {
     int mover_id;
@@ -44,6 +57,7 @@ typedef struct {
     XY other_pos[ROOM_MAX_PLAYERS - 1];
 
     PlayerState mover_state;
+    GameSkillResult skill_result;
 } MoveResult;
 
 typedef struct bomb{
@@ -59,7 +73,8 @@ typedef struct game
     Bomb bomb[maxbomb];
     int player_cnt;
     TileType map[20][20];
-    int map_length;
+    int map_length, portal_on_field;
+    XY portal_pos;
 }Game;
 
 
@@ -72,7 +87,10 @@ typedef struct{
     int is_dizzy_recover, dizzy_recover_arr[ROOM_MAX_PLAYERS], player_all_dead, player_win, alive_id;
     int bomb_explode_num, bomb_explode_arr[maxbomb];
     GameExplodeResult bomb_explode_res[maxbomb];
-    //skill
+    int skill_use[ROOM_MAX_PLAYERS], skill_end[ROOM_MAX_PLAYERS], skill_cd_end[ROOM_MAX_PLAYERS], skill_broadcast[ROOM_MAX_PLAYERS], skill_is_relocate[ROOM_MAX_PLAYERS];
+    XY skill_relocate;
 }GameTimeoutResult;
 
-#endif 
+
+
+#endif

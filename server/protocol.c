@@ -169,21 +169,26 @@ int protocol_format_error(char *output, size_t capacity,
 }
 
 int protocol_format_room_members(char *output, size_t capacity,
-                                 int room_id, const int *member_ids,
-                                 size_t member_count)
+                                 int room_id, const int *member_ids)
 {
     size_t used;
     int written;
 
-    if (output == NULL || capacity == 0 || member_ids == NULL ||
-        member_count > PROTOCOL_MAX_MEMBERS)
+    if (output == NULL || capacity == 0 || member_ids == NULL)
         return -1;
+
+    size_t member_count = ROOM_MAX_PLAYERS;
+    for (size_t i = 0; i < ROOM_MAX_PLAYERS; i++) {
+        if(member_ids[i] < 0) member_count--;
+    }
+
     written = snprintf(output, capacity, "ROOM_MEMBERS %d %zu", room_id,
                        member_count);
     if (written < 0 || (size_t)written >= capacity)
         return -1;
     used = (size_t)written;
-    for (size_t i = 0; i < member_count; i++) {
+    for (size_t i = 0; i < ROOM_MAX_PLAYERS; i++) {
+        if(member_ids[i] < 0) continue;
         written = snprintf(output + used, capacity - used, " %d", member_ids[i]);
         if (written < 0 || (size_t)written >= capacity - used)
             return -1;
@@ -195,28 +200,25 @@ int protocol_format_room_members(char *output, size_t capacity,
     return (int)(used + (size_t)written);
 }
 
-int protocol_format_room_return_members(char *output, size_t capacity,
-                                 int room_id, const int *member_ids,
-                                 size_t member_count)
+int protocol_format_room_return_members(char *output, size_t capacity,const int *member_ids)
 {
     size_t used;
     int written;
 
-    if (output == NULL || capacity == 0 || member_ids == NULL ||
-        member_count > PROTOCOL_MAX_MEMBERS)
+    if (output == NULL || capacity == 0 || member_ids == NULL )
         return -1;
     
-    size_t ret_cnt = member_count;
-    for (size_t i = 0; i < member_count; i++) {
-        if(member_ids[i] == -1) ret_cnt--;
+    size_t ret_cnt = ROOM_MAX_PLAYERS;
+    for (size_t i = 0; i < ROOM_MAX_PLAYERS; i++) {
+        if(member_ids[i] < 0) ret_cnt--;
     }
 
     written = snprintf(output, capacity, "RETURN_MEMBERS %zu", ret_cnt);
     if (written < 0 || (size_t)written >= capacity)
         return -1;
     used = (size_t)written;
-    for (size_t i = 0; i < member_count; i++) {
-        if(member_ids[i] == -1) continue;
+    for (size_t i = 0; i < ROOM_MAX_PLAYERS; i++) {
+        if(member_ids[i] < 0) continue;
         written = snprintf(output + used, capacity - used, " %d", member_ids[i]);
         if (written < 0 || (size_t)written >= capacity - used)
             return -1;
@@ -436,5 +438,131 @@ int protocol_format_kick(char *output, size_t capacity)
     written = snprintf(output, capacity, "KICK\n");
 
     
+    return finish_format(written, capacity);
+}
+
+int protocol_format_passive_skill_use(char *output, size_t capacity)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+
+    written = snprintf(output, capacity, "PASSIVE_SKILL_USE\n");
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_other_player_skill_use(char *output, size_t capacity, int member_id, SkillType type)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || type != invisible)
+        return -1;
+    char *skill = (type == invisible)? "INVISIBLE" :
+                        //   (type == change_direction)? "CHANGE_DIRECTION" :
+                        //   (type == extra_life)? "EXTRA_LIFE" :
+                        //   (type == teleport)? "TELEPORT" : 
+                          "";
+    
+    written = snprintf(output, capacity, "PLAYER_SKILL_USE %d %s\n", member_id, skill);
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_other_player_skill_end(char *output, size_t capacity, int member_id, SkillType type)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || type != invisible)
+        return -1;
+    char *skill = (type == invisible)? "INVISIBLE" :
+                        //   (type == change_direction)? "CHANGE_DIRECTION" :
+                        //   (type == extra_life)? "EXTRA_LIFE" :
+                        //   (type == teleport)? "TELEPORT" : 
+                          "";
+    
+    written = snprintf(output, capacity, "PLAYER_SKILL_END %d %s\n", member_id, skill);
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_skill_end(char *output, size_t capacity)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+
+    written = snprintf(output, capacity, "SKILL_END\n");
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_skill_cd_end(char *output, size_t capacity)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+
+    written = snprintf(output, capacity, "SKILL_CD_END\n");
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_skill_affected(char *output, size_t capacity, SkillType type)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || type != change_direction)
+        return -1;
+
+    char *skill = 
+                    //   (type == invisible)? "INVISIBLE" :
+                      (type == change_direction)? "CHANGE_DIRECTION" :
+                    //   (type == extra_life)? "EXTRA_LIFE" :
+                    //   (type == teleport)? "TELEPORT" : 
+                        "";
+
+    written = snprintf(output, capacity, "SKILL_AFFECTED %s\n", skill);
+
+    
+    return finish_format(written, capacity);
+}
+
+int protocol_format_skill_affected_end(char *output, size_t capacity, SkillType type)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || type != change_direction)
+        return -1;
+
+    char *skill = 
+                    //   (type == invisible)? "INVISIBLE" :
+                      (type == change_direction)? "CHANGE_DIRECTION" :
+                    //   (type == extra_life)? "EXTRA_LIFE" :
+                    //   (type == teleport)? "TELEPORT" : 
+                        "";
+
+    written = snprintf(output, capacity, "SKILL_AFFECTED_END %s\n", skill);
+
+    
+    return finish_format(written, capacity);
+}
+
+
+int protocol_format_portal_put(char *output, size_t capacity, int posx, int posy)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
+        return -1;
+    written = snprintf(output, capacity, "PORTAL_PUT_AT %d %d\n", posx, posy);
     return finish_format(written, capacity);
 }

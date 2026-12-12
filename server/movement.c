@@ -22,9 +22,10 @@ static int pos_equal(XY a, XY b){
 int move(Game *game, direction dir, MoveResult *res){
     res->direction_pos = game->player[res->mover_id].pos;
     res->affect_num = 0;
-    if(vaild_move(game, res->direction_pos, dir) == 0){
+    if(vaild_move(game, res->direction_pos, dir, game->player[res->mover_id].is_invisible) == 0){
         return Game_ERROR_INVAILD_MOVE;
     }
+    
     if(dir == up){
         res->direction_pos.y -= 1;
     }
@@ -40,6 +41,7 @@ int move(Game *game, direction dir, MoveResult *res){
 
     game->player[res->mover_id].look = dir;
     res->temp_pos = res->direction_pos;
+
     while(hit_test(game, res, res->temp_pos) == 1){
         if(res->affect_num == 0){
             res->mover_pos = game->player[res->mover_id].pos;
@@ -49,7 +51,7 @@ int move(Game *game, direction dir, MoveResult *res){
         XY affect_pos = game->player[res->other_id[res->affect_num]].pos;
 
 
-        if(vaild_move(game, affect_pos, dir)){
+        if(vaild_move(game, affect_pos, dir, game->player[res->other_id[res->affect_num]].is_invisible)){
             if(dir == up) affect_pos.y -= 1;
             else if(dir == down) affect_pos.y += 1;
             else if(dir == left) affect_pos.x -= 1;
@@ -88,9 +90,10 @@ int move(Game *game, direction dir, MoveResult *res){
 }
 
 int hit_test(Game *game, MoveResult *res, XY newpos){
+    if(res->affect_num == 0 && game->player[res->mover_id].is_invisible) return 0;
     int id = res->affect_num == 0 ? res->mover_id : res->other_id[res->affect_num - 1];
     for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
-        if(i == id || game->player[i].state == not_exist || game->player[i].state == dead) continue;
+        if(i == id || game->player[i].state == not_exist || game->player[i].state == dead || game->player[i].is_invisible == 1) continue;
         if(pos_equal(newpos, game->player[i].pos)){
             res->collided = 1;
             res->other_id[res->affect_num] = i;
@@ -98,5 +101,23 @@ int hit_test(Game *game, MoveResult *res, XY newpos){
         }
     }
     res->collided = 0;
+    return 0;
+}
+
+int teleport_move(Game *game, int player_id){
+    if(game->player[player_id].skill_type != teleport) return 0;
+    if(game->portal_on_field == 0) return 0;
+    if(map_return_type(game, game->portal_pos) == road){
+        for(int i = 0; i < ROOM_MAX_PLAYERS; i++){
+            if(game->player[i].state == not_exist || game->player[i].state == dead || i == player_id) continue;
+            if(game->player[i].id >= 0){
+                if(pos_equal(game->player[i].pos, game->portal_pos)) return 0;
+            }
+        }
+        game->player[player_id].pos.x = game->portal_pos.x;
+        game->player[player_id].pos.y = game->portal_pos.y;
+
+        return 1;
+    }
     return 0;
 }

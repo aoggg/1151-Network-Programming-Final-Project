@@ -22,4 +22,5 @@ int move(Game *game, direction dir, MoveResult *res);
 
 int hit_test(Game *game, MoveResult *res, XY newpos);
 
+int teleport_move(Game *game, int player_id);
 #endif
