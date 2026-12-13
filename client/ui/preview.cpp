@@ -15,6 +15,7 @@ int main(int argc, char* argv[]) {
     bool effectsDemo = false;
     bool collisionDemo = false;
     bool deathAnimationDemo = false;
+    bool minimapDemo = false, invisibleDemo = false;
     double screenshotAfter = -1;
     int spectatorDemo = -1;
     int localPlayer = 0;
@@ -24,6 +25,8 @@ int main(int argc, char* argv[]) {
         else if (std::string_view(argv[i]) == "--dizzy-demo") dizzyDemo = true;
         else if (std::string_view(argv[i]) == "--edge-demo") edgeDemo = true;
         else if (std::string_view(argv[i]) == "--bomb-demo") bombDemo = true;
+        else if (std::string_view(argv[i]) == "--minimap-demo") minimapDemo = true;
+        else if (std::string_view(argv[i]) == "--invisible-demo") invisibleDemo = minimapDemo = true;
         else if (std::string_view(argv[i]) == "--dead-demo") deadDemo = true;
         else if (std::string_view(argv[i]) == "--effects-demo") effectsDemo = true;
         else if (std::string_view(argv[i]) == "--collision-demo") collisionDemo = true;
@@ -80,6 +83,16 @@ int main(int argc, char* argv[]) {
     if (bombDemo) {
         const XY p = *mock.players[localPlayer].position;
         mockBombs.push_back({p.x == mapLength - 1 ? p.x - 1 : p.x + 1, p.y});
+    }
+    if (minimapDemo) {
+        mock.players[2] = {true, 2, XY{8,8}};
+        mock.players[3] = {true, 3, XY{12,10}};
+        mock.players[0].isInvisible = invisibleDemo;
+        const XY local = *mock.players[localPlayer].position;
+        mockBombs.push_back({local.x+1,local.y});
+        mockBombs.push_back({local.x+2,local.y+1});
+        mockBombs.push_back({1,18}); // offscreen bomb must not appear on minimap
+        for (auto b : mockBombs) (*mock.map)[b.x][b.y]=road;
     }
     if (deadDemo) {
         mock.players[2] = {true, 2, XY{8, 8}};
@@ -175,6 +188,8 @@ int main(int argc, char* argv[]) {
         mock.bombs = mockBombs; game.SetState(mock);
         BeginDrawing(); ClearBackground(UIColors::Background);
         game.Draw(deathAnimationDemo ? "MOCK DEATH ANIMATION - REPEATS EVERY 2S" :
+                  invisibleDemo ? "MOCK - CORAL INVISIBLE (SELF VISIBLE) - M: MAP" :
+                  minimapDemo ? "MOCK - GLOBAL PLAYERS / BOMBS IN CAMERA VIEW - M: MAP" :
                   collisionDemo ? "MOCK CONTACT SPARK - REPEATS EVERY 2S" :
                   effectsDemo ? "MOCK FX DEMO - CONFIRMED CELLS ONLY - REPEATS EVERY 2S" :
                   deadDemo ? "MOCK - SPECTATE: CLICK / 1-4 - M: MAP" :

@@ -17,6 +17,7 @@ add_library(client_ui STATIC
     client/ui/src/main_menu.cpp
     client/ui/src/character_selection.cpp
     client/ui/src/gui_frontend.cpp
+    client/ui/src/game_results.cpp
     client/ui/src/game_view.cpp
     client/ui/src/ui_assets.cpp
 )

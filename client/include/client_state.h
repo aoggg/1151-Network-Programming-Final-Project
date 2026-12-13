@@ -25,6 +25,8 @@ typedef struct {
     XY last_move_pos;
     CollisionEvent collision_pos[ROOM_MAX_PLAYERS];  
     int collision_count;
+    int rank[ROOM_MAX_PLAYERS];
+    int rank_received;
 } ClientState;
 
 void init_client(ClientState *client);

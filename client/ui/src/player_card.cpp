@@ -1,5 +1,6 @@
 #include "player_card.hpp"
 #include "ui_color.hpp"
+#include "character_selection.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,8 +17,8 @@ void Center(const Font& font, const char* text, Rectangle bounds, float size, Co
 }
 }
 
-PlayerCard::PlayerCard(const Texture2D& texture, const Font& font)
-    : texture_(texture), font_(font) {}
+PlayerCard::PlayerCard(const Texture2D& texture, const Font& font, const Texture2D* champion)
+    : texture_(texture), font_(font), champion_(champion) {}
 
 void PlayerCard::Draw(Vector2 position, int slot, const LobbyPlayer& player) const {
     const float x = std::round(position.x);
@@ -74,4 +75,36 @@ void PlayerCard::Draw(Vector2 position, int slot, const LobbyPlayer& player) con
     const Rectangle statusBounds = {x + 360, y + 18, 216, 36};
     DrawRectangleRec(statusBounds, statusColor);
     Center(font_, status, statusBounds, 16, UIColors::Text);
+}
+
+void PlayerCard::DrawRanking(Vector2 position, const RankingPlayer& player, const CharacterSprite* sprite) const {
+    const float x=std::round(position.x), y=std::round(position.y);
+    const auto texture=player.rank==1 ? (champion_?*champion_:Texture2D{}) : texture_;
+    if(texture.id) DrawTexturePro(texture,{0,0,200,24},{x,y,Width,Height},{0,0},0,WHITE);
+    else {
+        DrawRectangleRec({x,y,Width,Height},UIColors::Text);
+        DrawRectangleRec({x+3,y+3,Width-6,Height-6},UIColors::Panel);
+        DrawTextEx(font_,player.rank==1?"CHAMPION SPRITE MISSING":"CARD SPRITE MISSING",{x+84,y+3},12,1,UIColors::Error);
+    }
+    // Champion PNG already contains its crown and has no rank-number box.
+    if(player.rank!=1) {
+        const auto number=std::to_string(player.rank);
+        Center(font_,number.c_str(),{x+15,y+12,48,48},32,UIColors::Text,{2,-1});
+    }
+    if(sprite && sprite->texture.id && sprite->standingFrame.width>0 && sprite->standingFrame.height>0) {
+        const auto frame=sprite->standingFrame;
+        const int scale=static_cast<int>(std::min(48/frame.width,48/frame.height));
+        if(scale>0) DrawTexturePro(sprite->texture,frame,
+            {std::round(x+78+(48-frame.width*scale)/2),std::round(y+12+(48-frame.height*scale)/2),frame.width*scale,frame.height*scale},
+            {0,0},0,WHITE);
+    } else Center(font_,"?",{x+78,y+12,48,48},32,UIColors::WaitingText);
+    const bool known=player.characterId>=0 && player.characterId<ROOM_CHARACTER_COUNT;
+    DrawTextEx(font_,known?CharacterReveal::CharacterName(static_cast<CharacterId>(player.characterId)):"AWAITING DATA",
+        {x+144,y+20},known?32:16,2,UIColors::Text);
+    const std::string id="P"+std::to_string(player.playerId+1);
+    Center(font_,id.c_str(),{x+366,y+18,108,36},32,UIColors::Text);
+    if(player.isLocal) {
+        DrawRectangleRec({x+492,y+21,84,30},UIColors::LocalPlayer);
+        Center(font_,"YOU",{x+492,y+21,84,30},16,UIColors::Text);
+    }
 }

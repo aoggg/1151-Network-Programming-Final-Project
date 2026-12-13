@@ -10,7 +10,7 @@ bool ValidSnapshot(const GuiSnapshot& s) {
         case Game_Start_Countdown: case Game_Start: case Game_End_Countdown: case Game_End: break;
         default: return false;
     }
-    if (s.screen < GUI_MENU || s.screen > GUI_REVEAL ||
+    if (s.screen < GUI_MENU || s.screen > GUI_RESULTS ||
         s.local_slot < -1 || s.local_slot >= ROOM_MAX_PLAYERS ||
         (s.selection_time_known && s.selection_remaining_ms < 0) ||
         (s.allowed.confirmable_characters & ~((1u << ROOM_CHARACTER_COUNT) - 1)) ||
@@ -18,6 +18,14 @@ bool ValidSnapshot(const GuiSnapshot& s) {
         !std::memchr(s.status, '\0', sizeof s.status) ||
         s.effect_count < 0 || s.effect_count > GUI_MAX_EFFECT_EVENTS ||
         (s.effect_count && s.screen != GUI_GAME)) return false;
+    if(s.results.count<0 || s.results.count>ROOM_MAX_PLAYERS) return false;
+    unsigned rankedIds=0;
+    for(int i=0;i<s.results.count;++i) {
+        const auto& r=s.results.players[i];
+        if(r.player_id<0 || r.player_id>=ROOM_MAX_PLAYERS || r.character_id< -1 || r.character_id>=ROOM_CHARACTER_COUNT ||
+           r.rank<1 || r.rank>ROOM_MAX_PLAYERS || (rankedIds&(1u<<r.player_id))) return false;
+        rankedIds|=1u<<r.player_id;
+    }
     if (s.error.active && (!s.error.error_id ||
         s.error.severity < GUI_ERROR_NOTICE || s.error.severity > GUI_ERROR_DISCONNECTED ||
         !std::memchr(s.error.title, '\0', sizeof s.error.title) ||
@@ -26,6 +34,14 @@ bool ValidSnapshot(const GuiSnapshot& s) {
         if (p.character_id < -1 || p.character_id >= ROOM_CHARACTER_COUNT ||
             !std::memchr(p.name, '\0', sizeof p.name)) return false;
         if (p.position_known && (p.x < 0 || p.y < 0 || p.x >= mapLength || p.y >= mapLength)) return false;
+        const auto& c=p.combat;
+        if (c.skill_status<GUI_SKILL_UNKNOWN || c.skill_status>GUI_SKILL_UNAVAILABLE ||
+            (c.bomb_count_known && (c.bomb_capacity<0 || c.bomb_available<0 || c.bomb_available>c.bomb_capacity)) ||
+            (c.cooldown_known && (c.cooldown_remaining_ms<0 || c.cooldown_total_ms<0 ||
+                                 c.cooldown_remaining_ms>c.cooldown_total_ms)) ||
+            (c.lives_known && c.remaining_lives<0) ||
+            (c.skill_usable && (c.skill_status==GUI_SKILL_UNKNOWN || c.skill_status==GUI_SKILL_COOLDOWN ||
+                               c.skill_status==GUI_SKILL_PASSIVE || c.skill_status==GUI_SKILL_UNAVAILABLE))) return false;
     }
     if (s.map_valid)
         for (const auto& column : s.map) for (const auto cell : column)
@@ -40,6 +56,20 @@ bool ValidSnapshot(const GuiSnapshot& s) {
             e.target_slot < -1 || e.target_slot >= ROOM_MAX_PLAYERS ||
             e.direction < GUI_NO_DIRECTION || e.direction > right ||
             (i && e.event_id < s.effects[i-1].event_id)) return false;
+        const auto& g=e.explosion;
+        if(g.explosion_id) {
+            constexpr unsigned all=(1u<<up)|(1u<<down)|(1u<<left)|(1u<<right);
+            if(e.type!=GUI_EFFECT_EXPLOSION_TILE || g.complete!=1 ||
+               g.origin_x<0 || g.origin_y<0 || g.origin_x>=mapLength || g.origin_y>=mapLength ||
+               (g.connections&~all) || (g.is_center!=0 && g.is_center!=1) ||
+               bool(g.is_center)!=(e.x==g.origin_x && e.y==g.origin_y)) return false;
+            // Non-center tiles belong to exactly one straight arm, never corners/Ts.
+            if(!g.is_center && ((e.x!=g.origin_x && e.y!=g.origin_y) ||
+               (e.x==g.origin_x && (g.connections&((1u<<left)|(1u<<right)))) ||
+               (e.y==g.origin_y && (g.connections&((1u<<up)|(1u<<down)))) || !g.connections)) return false;
+            if((e.x==0 && (g.connections&(1u<<left))) || (e.x==mapLength-1 && (g.connections&(1u<<right))) ||
+               (e.y==0 && (g.connections&(1u<<up))) || (e.y==mapLength-1 && (g.connections&(1u<<down)))) return false;
+        }
     }
     return true;
 }
@@ -52,6 +82,16 @@ GuiFrame FrameFromSnapshot(const GuiSnapshot& s) {
     frame.joinError = s.join_error != 0;
     frame.error = s.error;
     frame.allowed = s.allowed;
+    frame.results.roundId=s.stage_id; frame.results.roomId=s.room_id;
+    frame.results.complete=s.results.complete!=0;
+    frame.results.actionRevision=s.results.action_revision;
+    frame.results.actionPending=s.results.action_pending!=0;
+    frame.results.leaveAllowed=s.allowed.leave_room!=0;
+    frame.results.returnAllowed=s.allowed.back_to_room!=0;
+    if(s.results.complete) for(int i=0;i<s.results.count;++i) {
+        const auto& r=s.results.players[i];
+        frame.results.players.push_back({r.player_id,r.character_id,r.rank,r.player_id==s.local_slot});
+    }
     frame.lobby.roomId = std::to_string(s.room_id);
     frame.lobby.readyAllowed = s.allowed.ready != 0;
     frame.lobby.leaveAllowed = s.allowed.leave_room != 0;
@@ -77,6 +117,8 @@ GuiFrame FrameFromSnapshot(const GuiSnapshot& s) {
         player.characterId = source.character_id;
         player.dead = source.present && source.dead;
         player.dizzy = source.present && source.dizzy;
+        player.isInvisible = source.present && source.is_invisible;
+        player.combat = source.combat;
         player.canSpectate = source.can_spectate != 0;
         player.snapToPosition = source.snap_position != 0;
         if (source.present && source.position_known && !source.dead) player.position = XY{source.x, source.y};

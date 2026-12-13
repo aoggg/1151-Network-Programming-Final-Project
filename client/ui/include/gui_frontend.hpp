@@ -2,6 +2,7 @@
 #include "lobby.hpp"
 #include "main_menu.hpp"
 #include "game_view.hpp"
+#include "game_results.hpp"
 #include "ui_assets.hpp"
 #include "client/include/gui_entry.h"
 #include <unordered_set>
@@ -17,6 +18,7 @@ struct GuiFrame {
     bool joinError = false;
     Color statusColor = UIColors::SecondaryText;
     GuiErrorPopup error{};
+    GameResultsState results;
 };
 class GuiFrontend {
 public:
@@ -30,6 +32,7 @@ public:
     GuiScreenId GetScreen() const { return screen_; }
     bool IsErrorPopupVisible() const;
     std::optional<int> GetSelectionSecondsRemaining() const { return selection_.GetSecondsRemaining(); }
+    std::optional<int> GetResultsSecondsRemaining() const { return results_.GetSecondsRemaining(); }
 private:
     GuiScreenId screen_ = GUI_MENU;
     std::string status_;
@@ -39,6 +42,7 @@ private:
     Lobby lobby_;
     CharacterSelection selection_;
     CharacterReveal reveal_;
+    GameResults results_;
     GameView game_;
     Button errorOk_;
     Font& popupBaseFont_;

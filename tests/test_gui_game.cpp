@@ -38,6 +38,7 @@ bool TestMouseReleased(int) { return mouseReleased; }
 #include "../client/ui/src/button.cpp"
 #include "../client/ui/src/game_view.cpp"
 #include "../client/ui/src/character_selection.cpp"
+#include "../client/ui/src/game_results.cpp"
 #include "../client/ui/src/gui_frontend.cpp"
 #include "../client/ui/gui_main.cpp"
 #undef GetTime
@@ -151,6 +152,36 @@ int main() {
     assert(cameraNear.offset.y == viewport.y + viewport.height / 2);
     const auto miniWide = GameView::FitMinimap({20, 10}, {0, 0, 132, 132});
     assert(miniWide.width == 120 && miniWide.height == 60 && miniWide.y == 36);
+
+    // Global player markers, camera-limited bombs, and authoritative invisibility.
+    GameView minimapView(font,sprites);
+    GameViewState miniState;
+    miniState.phase=Game_Start; miniState.localSlot=0;
+    for (int p=0;p<ROOM_MAX_PLAYERS;++p) miniState.players[p]={true,p,XY{p==0?10:p,10}};
+    miniState.bombs={{10,10},{16,10},{17,10},{0,0},{-1,10}};
+    minimapView.SetState(miniState);
+    for (int p=0;p<ROOM_MAX_PLAYERS;++p) assert(minimapView.GetMinimapPlayerPosition(p));
+    assert(minimapView.GetMinimapBombPositions().size()==2); // includes partially visible tile
+    miniState.players[1].isInvisible=true; miniState.players[0].isInvisible=true;
+    minimapView.SetState(miniState);
+    assert(!minimapView.GetMinimapPlayerPosition(1) && !minimapView.IsPlayerVisible(1));
+    assert(minimapView.GetMinimapPlayerPosition(0) && minimapView.IsPlayerVisible(0));
+    miniState.players[1].isInvisible=false; miniState.players[2].dead=true;
+    miniState.players[3].position.reset();
+    minimapView.SetState(miniState);
+    assert(minimapView.GetMinimapPlayerPosition(1));
+    assert(!minimapView.GetMinimapPlayerPosition(2) && !minimapView.GetMinimapPlayerPosition(3));
+    miniState.players[0].position=XY{0,0}; miniState.players[0].snapToPosition=true;
+    minimapView.SetState(miniState);
+    assert(minimapView.GetMinimapBombPositions().size()==1);
+    miniState.players[0].dead=true;
+    minimapView.SetState(miniState);
+    miniState.players[1].isInvisible=true;
+    minimapView.SetState(miniState);
+    assert(!SetGameViewSpectator(minimapView,1)); // camera must not leak hidden coordinates
+    auto hiddenSnapshot=Snapshot(79);
+    hiddenSnapshot.players[1].is_invisible=1;
+    assert(FrameFromSnapshot(hiddenSnapshot).game.players[1].isInvisible);
 
     GameViewState follow;
     follow.phase = Game_Start; follow.localSlot = 0;
@@ -414,6 +445,73 @@ int main() {
     cs.confirmAllowed=false; selection.SetState(cs); assert(!selection.CanConfirm());
 
     UiAssets fakeAssets; fakeAssets.font=fakeAssets.font8=fakeAssets.font10=widgetFont;
+    GameResults results(fakeAssets);
+    auto resultsSnapshot=Snapshot(80); resultsSnapshot.screen=GUI_RESULTS; resultsSnapshot.phase=Game_End;
+    resultsSnapshot.results.complete=1; resultsSnapshot.results.count=4;
+    resultsSnapshot.allowed.leave_room=resultsSnapshot.allowed.back_to_room=1;
+    resultsSnapshot.results.players[0]={0,3,4}; resultsSnapshot.results.players[1]={2,0,1};
+    resultsSnapshot.results.players[2]={1,2,3}; resultsSnapshot.results.players[3]={3,1,2};
+    for(auto& p:resultsSnapshot.players) {p.present=0;p.character_id=-1;} // room reset cannot erase round results
+    assert(ValidSnapshot(resultsSnapshot));
+    auto resultsFrame=FrameFromSnapshot(resultsSnapshot);
+    results.SetState(resultsFrame.results);
+    assert(results.GetRows().size()==4 && results.GetRows()[0].playerId==2 && results.GetRows()[0].characterId==0);
+    assert(results.GetRows()[3].playerId==0 && results.GetRows()[3].rank==4 && results.GetRows()[3].isLocal);
+    auto otherResults=resultsSnapshot; otherResults.local_slot=2;
+    GameResults otherResultsView(fakeAssets); otherResultsView.SetState(FrameFromSnapshot(otherResults).results);
+    assert(otherResultsView.GetRows()[0].isLocal && !results.GetRows()[0].isLocal);
+    for(const std::array<int,4> ranks : {std::array<int,4>{1,2,3,4},{1,1,3,4},{1,2,2,4},{1,2,3,3}}) {
+        for(int p=0;p<4;++p) resultsSnapshot.results.players[p]={p,p,ranks[p]};
+        results.SetState(FrameFromSnapshot(resultsSnapshot).results);
+        for(const auto& row:results.GetRows()) assert(row.rank==ranks[row.playerId]);
+        assert(results.GetRows()[0].playerId==0); // fixed ID ordering for ties only
+    }
+    resultsSnapshot.results.count=2;
+    resultsSnapshot.results.players[0]={3,1,2}; resultsSnapshot.results.players[1]={1,0,1};
+    results.SetState(FrameFromSnapshot(resultsSnapshot).results);
+    assert(results.GetRows().size()==2 && results.GetRows()[0].playerId==1);
+    auto incompleteResults=resultsSnapshot; incompleteResults.results.complete=0;
+    results.SetState(FrameFromSnapshot(incompleteResults).results);
+    assert(results.GetRows().empty() && !results.CanLeave() && !results.CanReturn());
+    resultsFrame=FrameFromSnapshot(resultsSnapshot); results.SetState(resultsFrame.results);
+    mouseDown=mousePressed=true; testMouse={300,600};
+    assert(results.Update()==ResultsAction::None);
+    mouseDown=mousePressed=false; mouseReleased=true;
+    assert(results.Update()==ResultsAction::LeaveRoom && !results.CanLeave() && !results.CanReturn());
+    results.SetState(resultsFrame.results); assert(!results.CanLeave()); // unrelated snapshots do not unlock pending request
+    assert(results.Update()==ResultsAction::None);
+    resultsFrame.results.actionRevision++; results.SetState(resultsFrame.results);
+    assert(results.CanLeave() && results.CanReturn()); // C response/rejection permits retry
+    resultsFrame.results.actionPending=true; results.SetState(resultsFrame.results); assert(!results.CanReturn());
+    resultsFrame.results.actionPending=false; results.SetState(resultsFrame.results);
+    mouseReleased=false; testMouse={600,600}; mouseDown=mousePressed=true;
+    assert(results.Update()==ResultsAction::None);
+    mouseDown=mousePressed=false; mouseReleased=true;
+    assert(results.Update()==ResultsAction::BackToRoom);
+    mouseReleased=false; testMouse={0,0};
+    GuiFrontend resultFrontend(fakeAssets);
+    resultFrontend.ApplyFrame(resultsFrame,true);
+    testMouse={600,600}; mouseDown=mousePressed=true; (void)resultFrontend.Update();
+    mouseDown=mousePressed=false; mouseReleased=true;
+    const auto returnIntents=resultFrontend.Update();
+    assert(std::count_if(returnIntents.begin(),returnIntents.end(),[](const GuiIntent& i){return i.type==GUI_INTENT_BACK_TO_ROOM;})==1);
+    assert(resultFrontend.GetScreen()==GUI_RESULTS); // no local RETURN success fabrication
+    mouseReleased=false; testMouse={0,0};
+    auto returned=resultsFrame; returned.screen=GUI_LOBBY; returned.game.phase=Wait_For_Join;
+    returned.lobby.roomId="7"; resultFrontend.ApplyFrame(returned);
+    assert(resultFrontend.GetScreen()==GUI_LOBBY);
+    // A rematch can reuse the same room, stage, and action revision.
+    resultFrontend.ApplyFrame(resultsFrame);
+    testMouse={600,600}; mouseDown=mousePressed=true; (void)resultFrontend.Update();
+    mouseDown=mousePressed=false; mouseReleased=true;
+    const auto rematchReturnIntents=resultFrontend.Update();
+    assert(std::count_if(rematchReturnIntents.begin(),rematchReturnIntents.end(),[](const GuiIntent& i){return i.type==GUI_INTENT_BACK_TO_ROOM;})==1);
+    mouseReleased=false; testMouse={0,0};
+    auto invalidResults=resultsSnapshot; invalidResults.results.count=ROOM_MAX_PLAYERS+1; assert(!ValidSnapshot(invalidResults));
+    invalidResults=resultsSnapshot; invalidResults.results.players[1].player_id=invalidResults.results.players[0].player_id;
+    assert(!ValidSnapshot(invalidResults));
+    invalidResults=resultsSnapshot; invalidResults.results.players[0].rank=0; assert(!ValidSnapshot(invalidResults));
+    static_assert(GUI_INTENT_BACK_TO_ROOM==12 && GUI_RESULTS==5 && GUI_GAME==3 && GUI_REVEAL==4);
     GuiFrontend estimatedTimer(fakeAssets);
     auto selecting=Snapshot(60); selecting.screen=GUI_SELECTION; selecting.phase=Select_Character;
     selecting.selection_open=1; selecting.allowed.confirm_character=1;
@@ -615,5 +713,68 @@ int main() {
     deathView.Reset(); assert(!deathView.GetDeathRender(0) && !deathView.GetDeathRender(1));
     assert(gui_run(nullptr)==GUI_RUN_SETUP_ERROR);
     auto badApi=api;badApi.abi_version=0;assert(gui_run(&badApi)==GUI_RUN_SETUP_ERROR);
-    std::cout << "PASS: snapshot ABI, reveal personalization/read-only/transitions, animation/FX, popups, input, clock and spectators\n";
+    // New ingress data: per-player authoritative resources, unknown by default.
+    auto combatSnapshot=Snapshot(900);
+    assert(combatSnapshot.players[0].combat.skill_status==GUI_SKILL_UNKNOWN);
+    auto& combat=combatSnapshot.players[0].combat;
+    combat.bomb_count_known=1; combat.bomb_available=7; combat.bomb_capacity=maxbomb4player;
+    combat.skill_status=GUI_SKILL_PORTAL_SET; combat.skill_usable=1;
+    combat.cooldown_known=1; combat.cooldown_remaining_ms=4200; combat.cooldown_total_ms=10000;
+    combat.lives_known=1; combat.remaining_lives=2;
+    assert(ValidSnapshot(combatSnapshot));
+    const auto combatFrame=FrameFromSnapshot(combatSnapshot);
+    assert(combatFrame.game.players[0].combat.bomb_available==7);
+    assert(combatFrame.game.players[0].combat.skill_usable && combatFrame.game.players[0].combat.cooldown_remaining_ms==4200);
+    auto badCombat=combatSnapshot; badCombat.players[0].combat.bomb_available=maxbomb4player+1;
+    assert(!ValidSnapshot(badCombat));
+    badCombat=combatSnapshot; badCombat.players[0].combat.skill_status=GUI_SKILL_PASSIVE;
+    assert(!ValidSnapshot(badCombat));
+    badCombat.players[0].combat.skill_usable=0; assert(ValidSnapshot(badCombat));
+    badCombat.players[0].combat.cooldown_remaining_ms=10001; assert(!ValidSnapshot(badCombat));
+
+    // Adjacent arms remain straight; origin metadata always keeps a real center.
+    auto sourceFire=Snapshot(901); sourceFire.effect_count=4;
+    const unsigned horizontal=(1u<<left)|(1u<<right);
+    sourceFire.effects[0]={1,GUI_EFFECT_EXPLOSION_TILE,8,8,-1,-1,GUI_NO_DIRECTION,{101,8,8,horizontal,1,1}};
+    sourceFire.effects[1]={2,GUI_EFFECT_EXPLOSION_TILE,9,8,-1,-1,GUI_NO_DIRECTION,{101,8,8,horizontal,0,1}};
+    sourceFire.effects[2]={3,GUI_EFFECT_EXPLOSION_TILE,8,9,-1,-1,GUI_NO_DIRECTION,{102,8,9,horizontal,1,1}};
+    sourceFire.effects[3]={4,GUI_EFFECT_EXPLOSION_TILE,9,9,-1,-1,GUI_NO_DIRECTION,{102,8,9,horizontal,0,1}};
+    assert(ValidSnapshot(sourceFire));
+    GameView sourceView(font,sprites); testTime=1000;
+    sourceView.SetState(FrameFromSnapshot(sourceFire).game);
+    assert(sourceView.IsFlameCenter({8,8}) && sourceView.IsFlameCenter({8,9}));
+    assert(!sourceView.IsFlameCenter({9,8}));
+    assert(GameView::SelectFlameShape(sourceView.GetFlameConnections({9,8}))==FlameShape::Horizontal);
+    assert(GameView::SelectFlameShape(sourceView.GetFlameConnections({9,9}))==FlameShape::Horizontal);
+    auto badSource=sourceFire; badSource.effects[0].explosion.complete=0; assert(!ValidSnapshot(badSource));
+    badSource=sourceFire; badSource.effects[1].explosion.is_center=1; assert(!ValidSnapshot(badSource));
+    badSource=sourceFire; badSource.effects[1].explosion.connections|=1u<<up; assert(!ValidSnapshot(badSource));
+    // A later crossing explosion must not extend the old horizontal arms' life.
+    sourceFire.effect_count=1; sourceFire.sequence++;
+    sourceFire.effects[0]={5,GUI_EFFECT_EXPLOSION_TILE,9,8,-1,-1,GUI_NO_DIRECTION,{103,9,7,(1u<<up)|(1u<<down),0,1}};
+    assert(ValidSnapshot(sourceFire)); testTime=1000.3;
+    sourceView.SetState(FrameFromSnapshot(sourceFire).game);
+    assert(sourceView.GetFlameConnections({9,8})==15);
+    testTime=1000.61;
+    assert(!sourceView.GetFlameFrame({8,8}) && !sourceView.IsFlameCenter({8,8}));
+    assert(sourceView.GetFlameConnections({9,8})==((1u<<up)|(1u<<down)));
+    testTime=1000.91; assert(!sourceView.GetFlameFrame({9,8}));
+    sourceView.Reset(); assert(!sourceView.GetFlameFrame({9,8}));
+    // Results countdown begins on entry, not each rank/permission/action response.
+    GuiFrontend resultsClock(fakeAssets);
+    auto clockFrame=resultsFrame; clockFrame.screen=GUI_RESULTS;
+    testTime=1100; resultsClock.ApplyFrame(clockFrame,true);
+    assert(resultsClock.GetResultsSecondsRemaining()==10);
+    testTime=1101.1; clockFrame.results.actionRevision++;
+    resultsClock.ApplyFrame(clockFrame); assert(resultsClock.GetResultsSecondsRemaining()==9);
+    testTime=1110.1; resultsClock.ApplyFrame(clockFrame);
+    assert(resultsClock.GetResultsSecondsRemaining()==0 && resultsClock.GetScreen()==GUI_RESULTS);
+    clockFrame.screen=GUI_LOBBY; resultsClock.ApplyFrame(clockFrame);
+    testTime=1120; clockFrame.screen=GUI_RESULTS; resultsClock.ApplyFrame(clockFrame);
+    assert(resultsClock.GetResultsSecondsRemaining()==10);
+    testTime=1125; clockFrame.results.roundId++; resultsClock.ApplyFrame(clockFrame);
+    assert(resultsClock.GetResultsSecondsRemaining()==10);
+    GameResults countdownControls(fakeAssets); countdownControls.SetState(clockFrame.results);
+    testTime=1136; assert(countdownControls.GetSecondsRemaining()==0 && countdownControls.CanReturn());
+    std::cout << "PASS: snapshot ABI/combat/source-aware flames, results/ranks/ties/countdown/pending actions, reveal personalization/read-only/transitions, animation/FX, popups, input, clock and spectators\n";
 }

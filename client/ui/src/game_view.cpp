@@ -36,7 +36,7 @@ bool LocalPlayerDead(const GameViewState& state) {
 bool CanSpectate(const GameViewState& state, int slot) {
     if (slot < 0 || slot >= ROOM_MAX_PLAYERS || slot == state.localSlot) return false;
     const auto& p = state.players[slot];
-    return p.canSpectate && p.occupied && !p.dead && p.position && p.position->x >= 0 && p.position->y >= 0 &&
+    return p.canSpectate && !p.isInvisible && p.occupied && !p.dead && p.position && p.position->x >= 0 && p.position->y >= 0 &&
            p.position->x < mapLength && p.position->y < mapLength &&
            p.characterId >= 0 && p.characterId < ROOM_CHARACTER_COUNT;
 }
@@ -186,6 +186,7 @@ void GameView::Unload() {
 }
 
 void GameView::Reset() {
+    flameSources_={}; explosionStarts_.clear();
     deaths_={};
     flames_={}; breakingCrates_={}; collisionSparks_={};
     bombVisuals_={};
@@ -206,7 +207,8 @@ std::vector<GuiEffectEvent> GameView::TakePendingEffects() {
 
 std::optional<int> GameView::GetFlameFrame(XY tile) const {
     if (!ValidPosition(tile)) return std::nullopt;
-    const double started=flames_[tile.x][tile.y].started;
+    double started=flames_[tile.x][tile.y].started;
+    for(const auto& source:flameSources_[tile.x][tile.y]) started=std::max(started,source.started);
     const double elapsed=GetTime()-started;
     if (started<0 || elapsed<0 || elapsed>=FLAME_ANIMATION_DURATION) return std::nullopt;
     return static_cast<int>(elapsed/EFFECT_FRAME_DURATION)%3;
@@ -228,11 +230,27 @@ std::optional<int> GameView::GetCollisionSparkFrame(XY tile) const {
 unsigned GameView::GetFlameConnections(XY tile) const {
     if (!GetFlameFrame(tile)) return 0;
     unsigned mask=0;
+    bool explicitGeometry=false;
+    for(const auto& source:flameSources_[tile.x][tile.y]) {
+        const double age=GetTime()-source.started;
+        if(age>=0 && age<FLAME_ANIMATION_DURATION) {
+            explicitGeometry=true; mask|=source.geometry.connections;
+        }
+    }
+    if(explicitGeometry) return mask; // never connect adjacent, unrelated explosions
     if (GetFlameFrame({tile.x,tile.y-1})) mask|=1u<<up;
     if (GetFlameFrame({tile.x,tile.y+1})) mask|=1u<<down;
     if (GetFlameFrame({tile.x-1,tile.y})) mask|=1u<<left;
     if (GetFlameFrame({tile.x+1,tile.y})) mask|=1u<<right;
     return mask;
+}
+bool GameView::IsFlameCenter(XY tile) const {
+    if(!ValidPosition(tile)) return false;
+    for(const auto& source:flameSources_[tile.x][tile.y]) {
+        const double age=GetTime()-source.started;
+        if(source.geometry.is_center && age>=0 && age<FLAME_ANIMATION_DURATION) return true;
+    }
+    return false;
 }
 FlameShape GameView::SelectFlameShape(unsigned mask) {
     switch (mask) {
@@ -326,6 +344,7 @@ std::optional<DeathRender> GameView::GetDeathRender(int player) const {
 void GameView::SetState(const GameViewState& state) {
     const bool changedStage=!effectStageKnown_ || state.stageId!=effectStage_;
     if (changedStage) {
+        flameSources_={}; explosionStarts_.clear();
         deaths_={};
         flames_={}; breakingCrates_={}; collisionSparks_={};
         bombVisuals_={};
@@ -339,10 +358,27 @@ void GameView::SetState(const GameViewState& state) {
     }
     for (int x=0;x<mapLength;++x) for(int y=0;y<mapLength;++y)
         if (!bombsPresent[x][y]) bombVisuals_[x][y]={};
+    const double effectNow=GetTime();
+    for(auto& column:flameSources_) for(auto& sources:column)
+        sources.erase(std::remove_if(sources.begin(),sources.end(),[&](const FlameSource& f){
+            return effectNow-f.started>=FLAME_ANIMATION_DURATION;
+        }),sources.end());
+    for(auto i=explosionStarts_.begin();i!=explosionStarts_.end();)
+        if(effectNow-i->second>=FLAME_ANIMATION_DURATION) i=explosionStarts_.erase(i); else ++i;
     for (const auto& event : state.effectEvents) if (event.event_id > lastEffectId_) {
         pendingEffects_.push_back(event);
         if (ValidPosition({event.x,event.y})) {
-            if (event.type==GUI_EFFECT_EXPLOSION_TILE) flames_[event.x][event.y].started=GetTime();
+            if (event.type==GUI_EFFECT_EXPLOSION_TILE) {
+                if(event.explosion.explosion_id && event.explosion.complete) {
+                    const auto start=explosionStarts_.emplace(event.explosion.explosion_id,effectNow).first->second;
+                    auto& sources=flameSources_[event.x][event.y];
+                    const auto existing=std::find_if(sources.begin(),sources.end(),[&](const FlameSource& f){
+                        return f.geometry.explosion_id==event.explosion.explosion_id;
+                    });
+                    if(existing==sources.end()) sources.push_back({event.explosion,start});
+                    else existing->geometry=event.explosion;
+                } else if(!event.explosion.explosion_id) flames_[event.x][event.y].started=effectNow;
+            }
             else if (event.type==GUI_EFFECT_CRATE_BREAK) breakingCrates_[event.x][event.y].started=GetTime();
             else if (event.type==GUI_EFFECT_COLLISION_SPARK) collisionSparks_[event.x][event.y].started=GetTime();
         }
@@ -526,11 +562,37 @@ Rectangle GameView::GetMinimapViewportRect() const {
 }
 
 std::optional<Vector2> GameView::GetMinimapPlayerPosition() const {
-    const auto local = GetRenderedPosition(state_.localSlot);
+    return GetMinimapPlayerPosition(state_.localSlot);
+}
+
+bool GameView::IsPlayerVisible(int player) const {
+    return player >= 0 && player < ROOM_MAX_PLAYERS &&
+        (player == state_.localSlot || !state_.players[player].isInvisible);
+}
+
+std::optional<Vector2> GameView::GetMinimapPlayerPosition(int player) const {
+    if (!IsPlayerVisible(player)) return std::nullopt;
+    if (state_.players[player].dead) return std::nullopt;
+    const auto local = GetRenderedPosition(player);
     if (!local) return std::nullopt;
     const auto mini = GetMinimapMapRect();
     return Vector2{mini.x + (local->x + 0.5f) / mapLength * mini.width,
                    mini.y + (local->y + 0.5f) / mapLength * mini.height};
+}
+
+std::vector<Vector2> GameView::GetMinimapBombPositions() const {
+    std::vector<Vector2> markers;
+    const auto visible = GetVisibleWorldRect();
+    const auto mini = GetMinimapMapRect();
+    for (const auto& b : state_.bombs) {
+        if (b.x < 0 || b.y < 0 || b.x >= mapLength || b.y >= mapLength) continue;
+        // Match the tile sprite's intersection with the current camera viewport.
+        const Rectangle tile = {float(b.x * WORLD_TILE_SIZE), float(b.y * WORLD_TILE_SIZE), WORLD_TILE_SIZE, WORLD_TILE_SIZE};
+        if (CheckCollisionRecs(tile, visible))
+            markers.push_back({std::round(mini.x + (b.x + 0.5f) / mapLength * mini.width),
+                               std::round(mini.y + (b.y + 0.5f) / mapLength * mini.height)});
+    }
+    return markers;
 }
 
 bool GameView::IsMinimapVisible() const { return minimapVisible_; }
@@ -606,10 +668,11 @@ void GameView::Draw(const char* status, Color statusColor) const {
         if (!CheckCollisionRecs(dest,visible)) continue;
         if (const auto frame=GetFlameFrame({x,y})) {
             const unsigned mask=GetFlameConnections({x,y});
-            const auto shape=SelectFlameShape(mask);
+            const bool origin=IsFlameCenter({x,y});
+            const auto shape=origin?FlameShape::Center:SelectFlameShape(mask);
             const Texture2D sheet=flameSheets_[static_cast<int>(shape)];
             constexpr unsigned allDirections=(1u<<up)|(1u<<down)|(1u<<left)|(1u<<right);
-            if (sheet.id && shape==FlameShape::Center && mask!=0 && mask!=allDirections) {
+            if (sheet.id && !origin && shape==FlameShape::Center && mask!=0 && mask!=allDirections) {
                 // No corner/T artwork exists: retain the center plus only the
                 // arms that connect to actual neighbouring fire cells. Full
                 // crosses and isolated centers use the complete center sprite.
@@ -640,6 +703,7 @@ void GameView::Draw(const char* status, Color statusColor) const {
         return renderedPositions[a].value_or(Vector2{-1, -1}).y < renderedPositions[b].value_or(Vector2{-1, -1}).y;
     });
     for (int p : order) {
+        if (!IsPlayerVisible(p)) continue;
         if (!renderedPositions[p]) continue;
         const auto dying=GetDeathRender(p);
         if(dying && dying->alpha==0) continue;
@@ -692,9 +756,23 @@ void GameView::Draw(const char* status, Color statusColor) const {
         viewBox.x = std::round(viewBox.x); viewBox.y = std::round(viewBox.y);
         viewBox.width = std::round(viewBox.width); viewBox.height = std::round(viewBox.height);
         DrawRectangleLinesEx(viewBox, 1, UIColors::Text);
-        // Deliberately no loop over other players: minimap must not reveal them.
-        if (const auto self = GetMinimapPlayerPosition())
-            DrawRectangleRec({std::round(self->x - 3), std::round(self->y - 3), 6, 6}, UIColors::LocalPlayer);
+        for (const auto& bombPosition : GetMinimapBombPositions())
+            DrawCircleV(bombPosition, 2, UIColors::Text);
+        constexpr std::array<Color, ROOM_CHARACTER_COUNT> colors = {
+            UIColors::Coral, UIColors::Honey, UIColors::Sage, UIColors::Mist};
+        const auto marker = [&](int p) {
+            const int character = state_.players[p].characterId;
+            if (character < 0 || character >= ROOM_CHARACTER_COUNT) return;
+            if (const auto pos = GetMinimapPlayerPosition(p)) {
+                const float x = std::round(pos->x), y = std::round(pos->y);
+                if (p == state_.localSlot)
+                    DrawRectangleRec({x-4,y-4,9,9}, UIColors::LocalPlayer);
+                DrawRectangleRec({x-3,y-3,7,7}, UIColors::Text);
+                DrawRectangleRec({x-2,y-2,5,5}, colors[character]);
+            }
+        };
+        for (int p=0; p<ROOM_MAX_PLAYERS; ++p) if (p!=state_.localSlot) marker(p);
+        if (state_.localSlot>=0 && state_.localSlot<ROOM_MAX_PLAYERS) marker(state_.localSlot);
     }
     centeredLabel(status, 692, statusColor);
     if (LocalPlayerDead(state_)) {

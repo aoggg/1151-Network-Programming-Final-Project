@@ -31,6 +31,7 @@ GuiFrontend::GuiFrontend(UiAssets& a)
       lobby_(a.playerCard, a.blueButton, a.redButton, a.font),
       selection_(a.characterCard, a.blueButton, a.redButton, a.font, a.font10, a.font8, a.characterSprites),
       reveal_(a.font, a.font8, a.font10, a.characterSprites),
+      results_(a),
       game_(a.font8, a.characterSprites),
       errorOk_(a.blueButton, {372, 472, 216, 72}, "OK", a.font, 32, UIColors::ButtonText),
       popupBaseFont_(a.font) {}
@@ -42,6 +43,7 @@ void GuiFrontend::Unload() {
 }
 std::vector<GuiEffectEvent> GuiFrontend::TakePendingEffects() { return game_.TakePendingEffects(); }
 void GuiFrontend::ApplyFrame(const GuiFrame& frame, bool newStage) {
+    const bool enteringResults=frame.screen==GUI_RESULTS && (screen_!=GUI_RESULTS || newStage);
     // Display-only estimate, anchored to the first received Select_Character
     // snapshot. Member/choice/permission/clock updates never restart this phase.
     if (frame.game.phase == Select_Character) {
@@ -57,7 +59,7 @@ void GuiFrontend::ApplyFrame(const GuiFrame& frame, bool newStage) {
         popupScroll_ = 0;
         popupWheel_ = 0;
         errorOk_.Update(false);
-        menu_.CancelInteraction(); lobby_.CancelInteraction(); selection_.CancelInteraction(); game_.CancelInteraction();
+        menu_.CancelInteraction(); lobby_.CancelInteraction(); selection_.CancelInteraction(); game_.CancelInteraction(); results_.CancelInteraction();
     }
     if (newStage || frame.screen != screen_) game_.Reset();
     screen_ = frame.screen;
@@ -85,6 +87,7 @@ void GuiFrontend::ApplyFrame(const GuiFrame& frame, bool newStage) {
     selection_.SetCountdownDeadline(inSelectionPhase_ ? selectionEstimateDeadline_ : frame.selectionDeadline);
     reveal_.SetState(frame.selection);
     if (frame.screen == GUI_GAME) game_.SetState(frame.game);
+    if (frame.screen == GUI_RESULTS) results_.SetState(frame.results, enteringResults);
 }
 bool GuiFrontend::IsErrorPopupVisible() const {
     return error_.active && dismissedErrors_.find(error_.error_id) == dismissedErrors_.end();
@@ -171,6 +174,12 @@ std::vector<GuiIntent> GuiFrontend::Update() {
         }
         case GUI_REVEAL:
             break; // No selection changes, confirmation, timer or automatic transition.
+        case GUI_RESULTS: {
+            const auto action=results_.Update();
+            if(action==ResultsAction::LeaveRoom) emit(GUI_INTENT_LEAVE_ROOM);
+            if(action==ResultsAction::BackToRoom) emit(GUI_INTENT_BACK_TO_ROOM);
+            break;
+        }
     }
     if (screen_ != GUI_GAME) {
         GuiIntent neutral{}; neutral.type = GUI_INTENT_MOVE_INPUT;
@@ -187,6 +196,7 @@ void GuiFrontend::Draw() const {
         case GUI_SELECTION: selection_.Draw(status_.c_str(), statusColor_); break;
         case GUI_GAME: game_.Draw(status_.c_str(), statusColor_); break;
         case GUI_REVEAL: reveal_.Draw(); break;
+        case GUI_RESULTS: results_.Draw(status_.c_str(), statusColor_); break;
     }
     if (IsErrorPopupVisible()) DrawErrorPopup();
 }

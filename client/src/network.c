@@ -2,6 +2,7 @@
 #include "network.h"
 #include "protocol.h"
 #include "output.h"
+#include "gui_entry.h"
 
 int connect_to_server(const char *ip) {
     struct sockaddr_in servaddr;
@@ -79,20 +80,22 @@ int network_sent(int sockfd, const char *command) {
 
 void action_fn(int sockfd, int action, int value) {
     char command[MAXLINE];
-    if (action == 1)
+    if (action == GUI_INTENT_CREATE_ROOM)
         sprintf(command, "ROOM_CREATE\n");
-    else if (action == 2)
+    else if (action == GUI_INTENT_JOIN_ROOM)
         sprintf(command, "ROOM_JOIN %d\n", value);
-    else if (action == 3)
+    else if (action == GUI_INTENT_LEAVE_ROOM)
         sprintf(command, "ROOM_LEAVE\n");
-    else if (action == 4)
+    else if (action == GUI_INTENT_READY)
         sprintf(command, "READY\n");
-    else if (action == 5)
+    else if (action == GUI_INTENT_CONFIRM_CHARACTER)
         sprintf(command, "SELECT %d\n", value);
-    else if (action == 7)
+    else if (action == GUI_INTENT_MOVE_INPUT)
         sprintf(command, "MOVE %d\n", value);
-    else if (action == 8)
+    else if (action == GUI_INTENT_PUT_BOMB)
         sprintf(command, "PUT_BOMB\n");
+    else if (action == GUI_INTENT_BACK_TO_ROOM)
+        sprintf(command, "RETURN\n");
     else return;
 
     network_sent(sockfd, command);
@@ -100,7 +103,7 @@ void action_fn(int sockfd, int action, int value) {
 
 int network_poll(int sockfd, NetworkReceiveBuffer *recv,
                  ClientState *client) {
-                    
+
     if (process_buffer_lines(recv, client)) return 1;
     
     fd_set readfds;

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <unordered_map>
 #include "character_selection.hpp"
 #include "client/include/gui_entry.h"
 
@@ -17,6 +18,8 @@ struct GameViewPlayer {
     bool dead = false;
     bool dizzy = false;
     bool canSpectate = true;
+    bool isInvisible = false;
+    GuiPlayerCombatSnapshot combat{}; // presentation data only, unknown until C supplies it
 };
 
 using GameMap = std::array<std::array<TileType, mapLength>, mapLength>;
@@ -61,6 +64,9 @@ public:
     Rectangle GetMinimapMapRect() const;
     Rectangle GetMinimapViewportRect() const;
     std::optional<Vector2> GetMinimapPlayerPosition() const;
+    std::optional<Vector2> GetMinimapPlayerPosition(int player) const;
+    std::vector<Vector2> GetMinimapBombPositions() const;
+    bool IsPlayerVisible(int player) const;
     bool IsMinimapVisible() const;
     GameView(const Font& font, const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& standingSprites);
     bool Load();
@@ -75,6 +81,7 @@ public:
     std::optional<int> GetCrateBreakFrame(XY tile) const;
     std::optional<int> GetCollisionSparkFrame(XY tile) const;
     unsigned GetFlameConnections(XY tile) const; // bit 1u << common.h direction
+    bool IsFlameCenter(XY tile) const;
     static FlameShape SelectFlameShape(unsigned connections);
     std::optional<double> GetBombAge(XY tile) const;
     std::optional<int> GetBombFrame(XY tile) const;
@@ -123,6 +130,9 @@ private:
     struct TileEffect { double started = -1; };
     using EffectGrid = std::array<std::array<TileEffect, mapLength>, mapLength>;
     EffectGrid flames_{}, breakingCrates_{}, collisionSparks_{};
+    struct FlameSource { GuiExplosionTile geometry; double started; };
+    std::array<std::array<std::vector<FlameSource>,mapLength>,mapLength> flameSources_{};
+    std::unordered_map<std::uint64_t,double> explosionStarts_;
     EffectGrid bombVisuals_{};
     int bombFrameCount_ = 1;
     struct SpriteFrame { Texture2D texture{}; Rectangle source{}; };

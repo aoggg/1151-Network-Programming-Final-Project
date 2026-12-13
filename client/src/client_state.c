@@ -34,6 +34,7 @@ void init_client(ClientState *client) {
     client->effect_count = 0;
     client->last_move_player_id = -1;
     client->collision_count = 0;
+    client->rank_received = 0;
 }
 
 int init_map(ClientState *client) {

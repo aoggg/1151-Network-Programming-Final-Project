@@ -9,14 +9,14 @@
 extern "C" {
 #endif
 
-#define GUI_ABI_VERSION 3
+#define GUI_ABI_VERSION 6
 #define GUI_NAME_CAPACITY 64
 #define GUI_STATUS_CAPACITY 256
 #define GUI_MAX_EFFECT_EVENTS 64
 #define GUI_ERROR_TITLE_CAPACITY 96
 #define GUI_ERROR_MESSAGE_CAPACITY 512
 
-typedef enum { GUI_MENU, GUI_LOBBY, GUI_SELECTION, GUI_GAME, GUI_REVEAL } GuiScreenId;
+typedef enum { GUI_MENU, GUI_LOBBY, GUI_SELECTION, GUI_GAME, GUI_REVEAL, GUI_RESULTS } GuiScreenId;
 /* GUI_REVEAL is display-only: use it for Select_Character_Countdown and keep
    it during Game_Start_Countdown if desired. C switches screen to GUI_GAME at
    Game_Start. Supply present/character_id/local_slot from confirmed results.
@@ -40,6 +40,25 @@ typedef struct {
        Dismissal does not retry, reconnect, change screens, or close the window. */
 } GuiErrorPopup;
 
+typedef enum {
+    GUI_SKILL_UNKNOWN = 0, GUI_SKILL_READY = 1, GUI_SKILL_COOLDOWN = 2,
+    GUI_SKILL_ACTIVE = 3, GUI_SKILL_PORTAL_SET = 4,
+    GUI_SKILL_PASSIVE = 5, GUI_SKILL_UNAVAILABLE = 6
+} GuiSkillStatus;
+typedef struct {
+    int bomb_count_known;
+    int bomb_available, bomb_capacity; /* available simultaneous placements, NOT lifetime uses.
+                                        C supplies capacity (currently maxbomb4player) and free slots;
+                                        GUI must not count all world bombs to infer this. */
+    int skill_status; /* GuiSkillStatus; zero initialization means UNKNOWN, not READY */
+    int skill_usable; /* C's authoritative permission; PORTAL_SET may still be usable.
+                        UNKNOWN / COOLDOWN / PASSIVE / UNAVAILABLE must use 0.
+                        No Q request or action scheduling is implied by this field. */
+    int cooldown_known;
+    int cooldown_remaining_ms, cooldown_total_ms; /* nonnegative C-provided estimate at delivery */
+    int lives_known, remaining_lives; /* Honey: actual remaining lives; GUI does not infer from deaths */
+} GuiPlayerCombatSnapshot;
+
 typedef struct {
     int present, ready, character_id; /* character_id: -1 or 0..3 */
     char name[GUI_NAME_CAPACITY];     /* UTF-8, NUL terminated */
@@ -47,9 +66,31 @@ typedef struct {
     int position_known, x, y;        /* authoritative grid coordinates */
     int snap_position;              /* this update is a teleport/resync */
     int can_spectate;               /* host controls observable targets */
+    int is_invisible;               /* C supplies active invisibility, not merely character type.
+                                      GUI hides remote player and minimap marker; self stays visible.
+                                      C must not expose hidden players as spectator targets. */
+    GuiPlayerCombatSnapshot combat;
 } GuiPlayerSnapshot;
 
 typedef struct { int active, x, y; } GuiBombSnapshot;
+
+typedef struct {
+    int player_id;     /* original room slot, 0..ROOM_MAX_PLAYERS-1 */
+    int character_id;  /* saved round character, -1 if not yet known */
+    int rank;          /* Server RANK, positive; ties retain identical numbers */
+} GuiRankingEntry;
+typedef struct {
+    int complete; /* set only after the complete Server RANK and final game-end confirmation */
+    int count;    /* entries with positive Server rank; omit rank-0/disconnected slots */
+    GuiRankingEntry players[ROOM_MAX_PLAYERS];
+    /* Preserve these round results independently of current room membership and
+       character reset at the return period. Never derive ranks from deaths/lives.
+       C queues operations and increments action_revision on an action response
+       (success OR rejection). This lets GUI re-enable controls after rejection
+       without treating unrelated member snapshots as a retry opportunity. */
+    uint64_t action_revision;
+    int action_pending;
+} GuiResultsSnapshot;
 
 /* One-shot presentation events, produced by C AFTER parsing authoritative events.
    These do not change map/player state or apply damage. No new wire commands.
@@ -62,17 +103,34 @@ typedef enum {
     GUI_EFFECT_COLLISION_SPARK = 3
 } GuiEffectType;
 typedef struct {
+    uint64_t explosion_id; /* 0 = legacy unknown geometry. Otherwise positive, unique within stage_id;
+                             NOT just bomb_id, which can be reused. source_slot remains a PLAYER ID. */
+    int origin_x, origin_y; /* original bomb coordinate, captured BEFORE its removal */
+    uint32_t connections; /* bit (1u << up/down/left/right): arms of THIS explosion at this tile.
+                            Towards an adjacent cell reached by the SAME explosion, never nearby fire.
+                            A tip has one inward connection; straight has two; isolated center has 0. */
+    int is_center; /* 1 exactly when event x/y equals origin; retain center sprite even if blocked */
+    int complete; /* must be 1 for nonzero explosion_id: C has resolved the full group/geometry.
+                    Buffer until EXPLODES_END before publishing. Then split >64 tiles over ordered
+                    snapshots if needed; repeat this metadata per tile, clear events on ordinary updates.
+                    Shared tiles must appear once PER contributing explosion, with distinct event_ids.
+                    Wire-level globally deduplicated cells alone cannot recover all source geometry;
+                    do not invent missing arms from map collision/range. Use legacy id=0 if unknown. */
+} GuiExplosionTile;
+typedef struct {
     uint64_t event_id; /* positive; new IDs strictly increase within stage_id */
     int type;         /* GuiEffectType */
     int x, y;         /* authoritative contact/effect tile, 0..mapLength-1 */
     int source_slot, target_slot; /* optional player slots; -1 if unknown/not applicable */
     int direction;    /* common.h direction, or GUI_NO_DIRECTION */
+    GuiExplosionTile explosion; /* used only for EXPLOSION_TILE; zero for other effect types */
 } GuiEffectEvent;
 typedef struct {
     int create_room, join_room, leave_room, ready;
     int preview_character, confirm_character, cancel_character;
     uint32_t confirmable_characters; /* bit 0..3; host decides occupation/rules */
     int move, put_bomb;
+    int back_to_room; /* RETURN supported/allowed by C; never means ROOM_JOIN */
 } GuiPermissions;
 
 typedef struct {
@@ -102,6 +160,7 @@ typedef struct {
     int effect_count;
     GuiEffectEvent effects[GUI_MAX_EFFECT_EVENTS];
     GuiErrorPopup error;
+    GuiResultsSnapshot results;
 } GuiSnapshot;
 
 typedef enum {
@@ -110,7 +169,8 @@ typedef enum {
     GUI_INTENT_CONFIRM_CHARACTER = 5, GUI_INTENT_CANCEL_CHARACTER = 6,
     GUI_INTENT_MOVE_INPUT = 7, GUI_INTENT_PUT_BOMB = 8,
     GUI_INTENT_PREVIEW_CHARACTER = 9, GUI_INTENT_WINDOW_CLOSED = 10,
-    GUI_INTENT_DISMISS_ERROR = 11
+    GUI_INTENT_DISMISS_ERROR = 11,
+    GUI_INTENT_BACK_TO_ROOM = 12 /* C maps to existing RETURN; no GUI wire command */
 } GuiIntentType;
 typedef struct {
     int type; /* GuiIntentType */

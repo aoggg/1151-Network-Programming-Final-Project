@@ -20,7 +20,7 @@ namespace UIColors {
     inline constexpr Color Sage = {144, 185, 141, 255};
     inline constexpr Color Mist = {120, 172, 188, 255};
 
-    // Minimap (local player only; never reveal other players here).
+    // Minimap: character colors above; hidden remote players have no marker.
     inline constexpr Color MinimapGrass = {184, 195, 147, 255};
     inline constexpr Color MinimapWall = {156, 172, 177, 255};
     inline constexpr Color MinimapBox = {201, 157, 121, 255};

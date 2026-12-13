@@ -55,6 +55,12 @@ bool UiAssets::Load() {
     SetTextureFilter(input, TEXTURE_FILTER_POINT);
     SetTextureFilter(redButton, TEXTURE_FILTER_POINT);
     if (playerCard.id != 0) SetTextureFilter(playerCard, TEXTURE_FILTER_POINT);
+    if (FileExists("client/assets/champion.png")) championCard=LoadTexture("client/assets/champion.png");
+    if (championCard.id && (championCard.width!=200 || championCard.height!=24)) {
+        TraceLog(LOG_WARNING,"champion.png must be 200x24; using explicit results placeholder");
+        UnloadTexture(championCard); championCard={};
+    }
+    if (championCard.id) SetTextureFilter(championCard,TEXTURE_FILTER_POINT);
     const char* cardPath = "client/assets/character_card.png";
     if (FileExists(cardPath)) characterCard = LoadTexture(cardPath);
     if (characterCard.id != 0 && (characterCard.width != 48 || characterCard.height != 64)) {
@@ -84,6 +90,7 @@ bool UiAssets::Load() {
 }
 
 void UiAssets::Unload() {
+    if (championCard.id) UnloadTexture(championCard);
     for (const auto& sprite : characterSprites)
         if (sprite.texture.id != 0) UnloadTexture(sprite.texture);
     if (characterCard.id != 0) UnloadTexture(characterCard);

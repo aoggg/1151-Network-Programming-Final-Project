@@ -90,8 +90,15 @@ static void on_intent(void *context, const GuiIntent *intent) {
         return;
     }
     if (intent->type == GUI_INTENT_MOVE_INPUT ||
-        intent->type == GUI_INTENT_PUT_BOMB)
+        intent->type == GUI_INTENT_PUT_BOMB) {
         handle_game_intent(ctx, intent);
+        return;
+    }
+    if (intent->type == GUI_INTENT_BACK_TO_ROOM) {
+        action_fn(ctx->fd, GUI_INTENT_BACK_TO_ROOM, 0);
+        return;
+    }
+    
 }
 
 static void add_effect(ClientGuiContext *ctx, GuiSnapshot *out,
@@ -191,6 +198,22 @@ static void fill_game_snapshot(const ClientState *client, GuiSnapshot *out) {
     }
 }
 
+static void fill_result_snapshot(const ClientState *client, GuiSnapshot *out) {
+    out->screen = GUI_RESULTS;
+    out->results.complete = 1;
+    for (int i = 0; i < ROOM_MAX_PLAYERS; i++) {
+        if (client->rank[i] != 0) {
+            GuiRankingEntry *player = &out->results.players[out->results.count];
+            player->player_id = i;
+            player->character_id = client->character_id[i];
+            player->rank = client->rank[i];
+            out->results.count++;
+        }
+    }
+    out->allowed.back_to_room = 1;
+    out->allowed.leave_room = 1;
+}
+
 static void build_snapshot(const ClientGuiContext *ctx, GuiSnapshot *out) {
     const ClientState *client = &ctx->client;
     *out = (GuiSnapshot){
@@ -205,7 +228,9 @@ static void build_snapshot(const ClientGuiContext *ctx, GuiSnapshot *out) {
         out->players[i].character_id = -1;
 
     if (client->room_id >= 0) {
-        if (client->state == Wait_For_Join)
+        if (client->state == Wait_For_Join && client->rank_received)
+            fill_result_snapshot(client, out);
+        else if (client->state == Wait_For_Join)
             fill_lobby_snapshot(client, out);
         else if (client->state == Select_Character)
             fill_selection_snapshot(client, out);
@@ -244,7 +269,8 @@ static int next_snapshot(void *context, GuiSnapshot *out) {
     for (int i = 0; i < ROOM_MAX_PLAYERS; i++) {
         old_player_state[i] = client->players[i].state;
     }
-    
+    int old_rank_received = client->rank_received;
+
     int result = network_poll(ctx->fd, &ctx->buffer, client);
     if (result < 0)
         return GUI_NEXT_ERROR;
@@ -301,7 +327,8 @@ static int next_snapshot(void *context, GuiSnapshot *out) {
         !pos_change &&
         memcmp(old_bomb, client->bomb, sizeof old_bomb) == 0 &&
         client->collision_count == 0 &&
-        !player_state_change) {
+        !player_state_change &&
+        client->rank_received == old_rank_received) {
         return GUI_NEXT_IDLE;
     }
 
