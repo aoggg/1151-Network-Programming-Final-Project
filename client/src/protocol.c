@@ -2,6 +2,7 @@
 #include "client_state.h"
 #include "protocol.h"
 #include "output.h"
+#include "game_protocol.h"
 
 void handle_ok(const char *msg, ClientState *client) {
     char type[32];
@@ -16,9 +17,7 @@ void handle_ok(const char *msg, ClientState *client) {
             &(client->room_id), &(client->player_id)) != 2) {
                 output_error("ROOM_CREATE: invalid format");
                 return;
-            }
-        
-        client->state = CLIENT_LOBBY;
+        }
     }
 
     else if (strcmp(type, "ROOM_JOIN") == 0) {
@@ -27,13 +26,39 @@ void handle_ok(const char *msg, ClientState *client) {
                 output_error("ROOM_JOIN: invalid format");
                 return;
             }
-        
-        client->state = CLIENT_LOBBY;
+    }
+
+    else if (strcmp(type, "ROOM_LEAVE") == 0) {
+        int room_id;
+        if (sscanf(msg, "OK ROOM_LEAVE %d", &room_id) != 1) {
+            output_error("ROOM_LEAVE: invalid format");
+            return;
+        }
+        if (room_id != client->room_id) {
+            output_error("ROOM_LEAVE: not in this room");
+            return;
+        }
+        init_client(client);
     }
 
     else if (strcmp(type, "READY") == 0) {
         client->is_ready |= (1 << client->player_id);
     }
+
+    else if (strcmp(type, "SELECT") == 0) return;
+
+    else if (strcmp(type, "MOVE") == 0) return;
+
+    else if (strcmp(type, "PUT_BOMB") == 0) return;
+
+    else if (strcmp(type, "RETURN") == 0) {
+        int room_id = client->room_id;
+        int player_id = client->player_id;
+        init_client(client);
+        client->room_id = room_id;
+        client->player_id = player_id;
+    }
+
 }
 
 void handle_error(const char *msg) {
@@ -76,7 +101,7 @@ void handle_room_members(const char *msg, ClientState *client) {
     int present = 0;
 
     if (sscanf(msg, "ROOM_MEMBERS %d %d%n", &room_id, &count,
-        &offset) != 2 || count < 0 || count > MAX_PLAYER) {
+        &offset) != 2 || count < 0 || count > ROOM_MAX_PLAYERS) {
             output_error("ROOM_MEMBERS: invalid format");
             return;
     }
@@ -94,7 +119,7 @@ void handle_room_members(const char *msg, ClientState *client) {
             output_error("ROOM_MEMBERS: invalid format");
             return;
         }
-        if (id < 0 || id >= MAX_PLAYER) {
+        if (id < 0 || id >= ROOM_MAX_PLAYERS) {
             output_error("ROOM_MEMBERS: invalid member id");
             return;
         }
@@ -109,19 +134,31 @@ void handle_room_members(const char *msg, ClientState *client) {
 
     client->present = present;
     client->is_ready = client->is_ready & present;
-    client->room_members = count;
 }
 
 void handle_state_change(const char *msg, ClientState *client) {
     int state;
 
     if (sscanf(msg, "STATE_CHANGE_TO %d", &state) != 1 ||
-        state < CLIENT_LOBBY || state > CLIENT_GAME_END) {
+        state < Wait_For_Join || state > Game_End) {
         output_error("STATE_CHANGE: invalid format");
         return;
     }
     
-    client->state = state;
+    client->state = (State)state;
+    
+    if (state == Wait_For_Join) {
+        client->is_ready = 0;
+        for (int i = 0; i < ROOM_MAX_PLAYERS; i++) {
+            client->character_id[i] = -1;
+        }
+    }
+
+    if (state == Game_Start_Countdown) {
+        if (init_map(client) < 0) {
+            exit(1);
+        }
+    }
 }
 
 void handle_player_selected(const char *msg, ClientState *client) {
@@ -133,29 +170,14 @@ void handle_player_selected(const char *msg, ClientState *client) {
             return;
     }
     
-    if (character_id < 0 || character_id >= MAX_CHARACTER) {
+    if (character_id < 0 || character_id >= ROOM_CHARACTER_COUNT) {
         output_error("PLAYER_SELECTED: invalid character id");
         return;
     }
 
-    if (player_id < 0 || player_id >= MAX_PLAYER) {
-        output_error("PLAYER_SELECTED: invalid player id");
-        return;
-    }
+    if (!valid_id(player_id, client)) return;
 
-    if (!(client->present & (1 << player_id))) {
-        output_error("PLAYER_SELECTED: player not exist");
-        return;
-    }
-
-    if (locked) {
-        client->character_id[player_id] = character_id;
-        client->locked_character |= (1 << character_id);
-    }
-    else {
-        client->character_id[player_id] = -1;
-        client->locked_character &= ~(1 << character_id);
-    }
+    client->character_id[player_id] = locked ? character_id : -1;
 }
 
 void handle_player_ready(const char *msg, ClientState *client) {
@@ -166,26 +188,84 @@ void handle_player_ready(const char *msg, ClientState *client) {
         return;
     }
 
-    if (player_id < 0 || player_id >= MAX_PLAYER) {
-        output_error("PLAYER_READY: invalid player_id");
-        return;
-    }
-    if (! (client->present & (1 << player_id))) {
-        output_error("PLAYER_READY: player not exist");
-        return;
-    }
+    if (!valid_id(player_id, client)) return;
+
     if (ready)
         client->is_ready |= 1 << player_id;
     else 
         client->is_ready &= ~(1 << player_id);
 }
 
+void handle_ranking(const char *msg, ClientState *client) {
+    int ranks[ROOM_MAX_PLAYERS];
+
+    for (int i = 0; i < ROOM_MAX_PLAYERS; ++i) {
+        int id, rank, consumed;
+
+        if (sscanf(msg, " PLAYER %d RANK %d%n", &id, &rank, &consumed) != 2 ||
+            id != i || rank < 0 || rank > ROOM_MAX_PLAYERS) {
+            output_error("RANKING: invalid format");
+            return;
+        }
+
+        ranks[id] = rank;
+        msg += consumed;
+    }
+
+    if (*msg != '\0') {
+        output_error("RANKING: extra data");
+        return;
+    }
+
+    memcpy(client->rank, ranks, sizeof ranks);
+    client->rank_received = 1;
+}
+
+void handle_return_member(const char *msg, ClientState *client) {
+    int member_cnt;
+    int consumed;
+    int present = 0;
+    
+    if (sscanf(msg, " %d%n", &member_cnt, &consumed) != 1 ||
+        member_cnt < 0 || member_cnt > ROOM_MAX_PLAYERS) {
+        output_error("RETURN_MEMBERS: invalid format");
+        return;
+    }
+    msg += consumed;
+
+    for (int i = 0; i < member_cnt; i++) {
+        int id;
+        if (sscanf(msg, " %d%n", &id, &consumed) != 1) {
+            output_error("RETURN_MEMBERS: invalid format");
+            return;
+        }
+        if (id < 0 || id >= ROOM_MAX_PLAYERS) {
+            output_error("RETURN_MEMBERS: invalid member id");
+            return;
+        }
+        if (present & (1 << id)) {
+            output_error("RETURN_MEMBERS: repeat member id");
+            return;
+        }
+        present |= 1 << id;
+        msg += consumed;
+    }
+
+    if (*msg != '\0') {
+        output_error("RETURN_MEMBERS: extra data");
+        return;
+    }
+    
+    client->present = present;
+}
+
 void handle_server_message(const char *msg, ClientState *client) {
     output_server_msg(msg);
 
     char type[32];
+    int type_len;
 
-    if (sscanf(msg, "%31s", type) != 1)
+    if (sscanf(msg, "%31s%n", type, &type_len) != 1)
         err_quit("server message error");
 
     if (strcmp(type, "OK") == 0) {
@@ -206,6 +286,31 @@ void handle_server_message(const char *msg, ClientState *client) {
     else if (strcmp(type, "PLAYER_READY") == 0) {
         handle_player_ready(msg, client);
     }
+    else if (strcmp(type, "PLAYER") == 0) {
+        handle_player_event(msg, client);
+    }
 
-    output_client_state(client);
+    else if (strcmp(type, "BOMB") == 0) {
+        handle_bomb_event(msg, client);
+    }
+
+    else if (strcmp(type, "WALL_BREAK_AT") == 0) {
+        handle_wall_break(msg, client);
+    }
+
+    else if (strcmp(type, "EXPLODES_AT") == 0) {
+        handle_explosion(msg, client);
+    }
+
+    else if (strcmp(type, "RANKING") == 0) {
+       handle_ranking(msg + type_len, client);
+    }
+
+    else if (strcmp(type, "KICK") == 0) {
+        init_client(client);
+    }
+
+    else if (strcmp(type, "RETURN_MEMBERS") == 0) {
+        handle_return_member(msg + type_len, client);
+    }
 }

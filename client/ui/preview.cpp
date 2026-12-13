@@ -1,142 +1,206 @@
+#include "game_view.hpp"
+#include "offline_arena.hpp"
 #include "ui_assets.hpp"
 #include "ui_color.hpp"
-
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <fstream>
-#include <string>
 #include <string_view>
-#include <vector>
-
-namespace {
-constexpr int tilePixels = 16;
-constexpr unsigned floorBPercent = 15;
-// Static preview positions only, not authoritative player spawns.
-constexpr std::array<std::array<int, 2>, 4> previewPositions = {{{3, 4}, {15, 6}, {4, 12}, {15, 16}}};
-
-bool LoadArena(std::vector<std::string>& rows) {
-    std::ifstream file("maps/arena.txt");
-    std::string row;
-    while (std::getline(file, row)) {
-        if (!row.empty() && row.back() == '\r') row.pop_back();
-        if (row.empty() || row.find_first_not_of("012") != std::string::npos ||
-            (!rows.empty() && row.size() != rows.front().size())) return false;
-        rows.push_back(row);
-    }
-    return file.eof() && !rows.empty();
-}
-
-bool UseFloorB(int x, int y) {
-    // Cosmetic variation only: stable across frames/runs, independent of game state.
-    std::uint32_t hash = static_cast<std::uint32_t>(x) * 73856093u ^
-                         static_cast<std::uint32_t>(y) * 19349663u ^ 0xB04B1234u;
-    hash ^= hash >> 16;
-    hash *= 0x7feb352du;
-    hash ^= hash >> 15;
-    return hash % 100 < floorBPercent;
-}
-}
+#include <algorithm>
+#include <cstdlib>
+#include <cmath>
 
 int main(int argc, char* argv[]) {
     const char* screenshotPath = nullptr;
+    bool walkDemo = false;
+    bool dizzyDemo = false, edgeDemo = false, bombDemo = false;
+    bool deadDemo = false;
+    bool effectsDemo = false;
+    bool collisionDemo = false;
+    bool deathAnimationDemo = false;
+    bool minimapDemo = false, invisibleDemo = false;
+    double screenshotAfter = -1;
+    int spectatorDemo = -1;
+    int localPlayer = 0;
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--screenshot" && i + 1 < argc) screenshotPath = argv[++i];
+        else if (std::string_view(argv[i]) == "--walk-demo") walkDemo = true;
+        else if (std::string_view(argv[i]) == "--dizzy-demo") dizzyDemo = true;
+        else if (std::string_view(argv[i]) == "--edge-demo") edgeDemo = true;
+        else if (std::string_view(argv[i]) == "--bomb-demo") bombDemo = true;
+        else if (std::string_view(argv[i]) == "--minimap-demo") minimapDemo = true;
+        else if (std::string_view(argv[i]) == "--invisible-demo") invisibleDemo = minimapDemo = true;
+        else if (std::string_view(argv[i]) == "--dead-demo") deadDemo = true;
+        else if (std::string_view(argv[i]) == "--effects-demo") effectsDemo = true;
+        else if (std::string_view(argv[i]) == "--collision-demo") collisionDemo = true;
+        else if (std::string_view(argv[i]) == "--death-animation-demo") deathAnimationDemo = true;
+        else if (std::string_view(argv[i]) == "--screenshot-after" && i+1<argc) {
+            char* end=nullptr;
+            screenshotAfter=std::strtod(argv[++i],&end);
+            if(!end || *end || !std::isfinite(screenshotAfter) || screenshotAfter<0) return 1;
+        }
+        else if (std::string_view(argv[i]) == "--spectate" && i + 1 < argc) {
+            const std::string_view slot(argv[++i]);
+            if (slot.size() != 1 || slot[0] < '1' || slot[0] > '4') return 1;
+            spectatorDemo = slot[0] - '1';
+        }
+        else if (std::string_view(argv[i]) == "--player" && i + 1 < argc) {
+            const std::string_view player(argv[++i]);
+            if (player != "0" && player != "1") return 1;
+            localPlayer = player == "0" ? 0 : 1;
+        }
     }
-    std::vector<std::string> arena;
-    if (!LoadArena(arena)) {
-        TraceLog(LOG_ERROR, "Cannot load rectangular 0/1/2 map: maps/arena.txt");
+    GameViewState mock;
+    mock.map = LoadOfflineArena("maps/arena.txt");
+    if (!mock.map) {
+        TraceLog(LOG_ERROR, "Cannot load maps/arena.txt");
         return 1;
     }
-    constexpr int width = 960;
-    constexpr int height = 720;
-    const int columns = static_cast<int>(arena.front().size());
-    const int rows = static_cast<int>(arena.size());
-    const int scale = std::min((width - 80) / (columns * tilePixels),
-                               (height - 80) / (rows * tilePixels));
-    if (scale < 1) {
-        TraceLog(LOG_ERROR, "Arena is too large for the preview at integer scale");
-        return 1;
-    }
-    const int tileSize = tilePixels * scale;
-    const int mapWidth = columns * tileSize;
-    const int mapHeight = rows * tileSize;
-    const int left = (width - mapWidth) / 2;
-    const int top = (height - mapHeight) / 2;
 
-    InitWindow(width, height, "Bomberman - Map Preview");
+    InitWindow(960, 720, "Bomberman - Offline Game Preview");
     SetTargetFPS(60);
     UiAssets assets;
-    std::array<Texture2D, 4> tiles{};
-    const auto unload = [&]() {
-        for (const auto& tile : tiles) if (tile.id != 0) UnloadTexture(tile);
-        assets.Unload();
-        CloseWindow();
-    };
-    if (!assets.Load()) { unload(); return 1; }
-    constexpr std::array<const char*, 4> paths = {{
-        "client/assets/floorA.png", "client/assets/floorB.png",
-        "client/assets/wall.png", "client/assets/box.png"
-    }};
-    for (std::size_t i = 0; i < tiles.size(); ++i) {
-        tiles[i] = LoadTexture(paths[i]);
-        if (tiles[i].id == 0 || tiles[i].width != tilePixels || tiles[i].height != tilePixels) {
-            TraceLog(LOG_ERROR, "Map tile must be 16 x 16: %s", paths[i]);
-            unload();
-            return 1;
-        }
-        SetTextureFilter(tiles[i], TEXTURE_FILTER_POINT);
+    GameView game(assets.font8, assets.characterSprites);
+    if (!assets.Load() || !game.Load()) {
+        game.Unload(); assets.Unload(); CloseWindow(); return 1;
     }
-
-    const auto centerLabel = [&](const char* label, float y, float size) {
-        const auto measured = MeasureTextEx(assets.font8, label, size, 2);
-        DrawTextEx(assets.font8, label, {std::round((width - measured.x) / 2), y},
-                   size, 2, UIColors::SecondaryText);
-    };
-    int renderedFrames = 0;
+    mock.localSlot = localPlayer;
+    mock.phase = Game_Start;
+    // Offline-only fixtures; never inject these positions into the network ClientState.
+    mock.players[0] = {true, 0, XY{3, 4}};
+    mock.players[1] = {true, 1, XY{15, 6}};
+    if (effectsDemo) {
+        mock.players[localPlayer].position=XY{9,9};
+        // Explicit mock affected cells, not a Client/GUI blast-range algorithm.
+        for (int x=6;x<=13;++x) for(int y=5;y<=9;++y) (*mock.map)[x][y]=road;
+        (*mock.map)[10][7]=weakwall;
+    }
+    if (collisionDemo) {
+        mock.players[localPlayer].position=XY{7,6};
+        mock.players[1-localPlayer].position=XY{8,6};
+        for(int x=7;x<=9;++x) (*mock.map)[x][6]=road;
+    }
+    if (edgeDemo) mock.players[localPlayer].position = XY{0, 0};
+    mock.players[localPlayer].dizzy = dizzyDemo;
+    std::vector<XY> mockBombs;
+    if (bombDemo) {
+        const XY p = *mock.players[localPlayer].position;
+        mockBombs.push_back({p.x == mapLength - 1 ? p.x - 1 : p.x + 1, p.y});
+    }
+    if (minimapDemo) {
+        mock.players[2] = {true, 2, XY{8,8}};
+        mock.players[3] = {true, 3, XY{12,10}};
+        mock.players[0].isInvisible = invisibleDemo;
+        const XY local = *mock.players[localPlayer].position;
+        mockBombs.push_back({local.x+1,local.y});
+        mockBombs.push_back({local.x+2,local.y+1});
+        mockBombs.push_back({1,18}); // offscreen bomb must not appear on minimap
+        for (auto b : mockBombs) (*mock.map)[b.x][b.y]=road;
+    }
+    if (deadDemo) {
+        mock.players[2] = {true, 2, XY{8, 8}};
+        mock.players[3] = {true, 3, XY{12, 10}};
+        mock.players[localPlayer].occupied = false;
+        mock.players[localPlayer].position.reset();
+        mock.players[localPlayer].dead = true;
+    }
+    mock.bombs = mockBombs; game.SetState(mock);
+    if (spectatorDemo >= 0) SetGameViewSpectator(game, spectatorDemo);
+    const double demoStart = GetTime();
+    int previousStep = 0;
+    int frames = 0;
+    int effectCycle = -1;
+    bool mockExplosionSent = false;
+    int deathCycle = -1;
+    bool mockDeathSent = false;
+    std::uint64_t nextEffectId = 1;
     while (!WindowShouldClose()) {
-        BeginDrawing();
-        ClearBackground(UIColors::Background);
-        centerLabel("MAP PREVIEW", 4, 24);
-        DrawRectangle(left - 3, top - 3, mapWidth + 6, mapHeight + 6, UIColors::Text);
-        for (int y = 0; y < rows; ++y) {
-            for (int x = 0; x < columns; ++x) {
-                const Rectangle dest = {static_cast<float>(left + x * tileSize),
-                                        static_cast<float>(top + y * tileSize),
-                                        static_cast<float>(tileSize), static_cast<float>(tileSize)};
-                const Rectangle source = {0, 0, tilePixels, tilePixels};
-                DrawTexturePro(tiles[UseFloorB(x, y) ? 1 : 0], source, dest, {0, 0}, 0, WHITE);
-                // Same tile meanings as the existing arena: road / wall / weakwall.
-                const char cell = arena[y][x];
-                if (cell == '1' || cell == '2')
-                    DrawTexturePro(tiles[cell == '1' ? 2 : 3], source, dest, {0, 0}, 0, WHITE);
+        if(deathAnimationDemo) {
+            const double elapsed=GetTime()-demoStart;
+            const int cycle=static_cast<int>(elapsed/2.0);
+            if(cycle!=deathCycle) {
+                deathCycle=cycle; mockDeathSent=false;
+                mock.players[localPlayer].occupied=true; mock.players[localPlayer].dead=false;
+                mock.players[localPlayer].position=XY{3,4};
+                game.SetState(mock);
+            }
+            if(!mockDeathSent && elapsed-cycle*2.0>=0.7) {
+                mock.players[localPlayer].dead=true; mock.players[localPlayer].occupied=false;
+                mock.players[localPlayer].position.reset();
+                mockDeathSent=true;
             }
         }
-        for (std::size_t i = 0; i < previewPositions.size(); ++i) {
-            const int x = previewPositions[i][0];
-            const int y = previewPositions[i][1];
-            if (x >= columns || y >= rows || arena[y][x] != '0') continue;
-            const auto& sprite = assets.characterSprites[i];
-            if (sprite.texture.id == 0) continue;
-            // Use the map's scale (2x here), not the selection card's 4x scale.
-            // Keep the full transparent frame and anchor its feet to the tile.
-            const float spriteWidth = sprite.standingFrame.width * scale;
-            const float spriteHeight = sprite.standingFrame.height * scale;
-            const Rectangle dest = {
-                std::round(left + x * tileSize + (tileSize - spriteWidth) / 2),
-                std::round(top + (y + 1) * tileSize - spriteHeight),
-                spriteWidth, spriteHeight
-            };
-            DrawTexturePro(sprite.texture, sprite.standingFrame, dest, {0, 0}, 0, WHITE);
+        if (effectsDemo || collisionDemo) {
+            const double elapsed=GetTime()-demoStart;
+            const int cycle=static_cast<int>(elapsed/2.0);
+            if (cycle!=effectCycle) {
+                effectCycle=cycle; mockExplosionSent=false;
+                if (effectsDemo) (*mock.map)[10][7]=weakwall;
+                if (collisionDemo) mock.players[1-localPlayer].position=XY{8,6};
+                mock.effectEvents.clear();
+            }
+            if (!mockExplosionSent && elapsed-cycle*2.0>=0.7) {
+                constexpr XY affected[]={{8,7},{8,5},{8,6},{8,8},{8,9},{6,7},{7,7},{9,7},{10,7},
+                                         {12,7},{12,8},{13,8}};
+                if (effectsDemo) for (const auto p:affected)
+                    mock.effectEvents.push_back({nextEffectId++,GUI_EFFECT_EXPLOSION_TILE,p.x,p.y,-1,-1,GUI_NO_DIRECTION});
+                if (effectsDemo) {
+                    mock.effectEvents.push_back({nextEffectId++,GUI_EFFECT_CRATE_BREAK,10,7,-1,-1,GUI_NO_DIRECTION});
+                    (*mock.map)[10][7]=road;
+                }
+                if (collisionDemo) {
+                    mock.effectEvents.push_back({nextEffectId++,GUI_EFFECT_COLLISION_SPARK,8,6,localPlayer,1-localPlayer,right});
+                    mock.players[1-localPlayer].position=XY{9,6};
+                }
+                mockExplosionSent=true;
+            }
         }
-        centerLabel("ARENA - OFFLINE PREVIEW", 692, 24);
+        if (walkDemo) {
+            // Simulated server snapshots along two clear corridors; no local prediction.
+            const int step = static_cast<int>((GetTime() - demoStart) / GameView::MOVE_ANIMATION_DURATION);
+            if (step != previousStep) {
+                const int cycle = step % 24;
+                const int offset = cycle <= 12 ? cycle : 24 - cycle;
+                mock.players[0].position = XY{3 + offset, 4};
+                mock.players[1].position = XY{15 - offset, 6};
+                game.SetState(mock);
+                previousStep = step;
+            }
+        }
+        const auto move = game.Update();
+        if (move && !walkDemo && !dizzyDemo) {
+            XY next = *mock.players[localPlayer].position;
+            switch (*move) {
+                case up: --next.y; break; case down: ++next.y; break;
+                case left: --next.x; break; case right: ++next.x; break;
+            }
+            const bool blockedByBomb = std::any_of(mockBombs.begin(), mockBombs.end(),
+                [next](XY b) { return next.x == b.x && next.y == b.y; });
+            if (next.x >= 0 && next.y >= 0 && next.x < mapLength && next.y < mapLength &&
+                (*mock.map)[next.x][next.y] == road && !blockedByBomb) {
+                mock.players[localPlayer].position = next;
+                game.SetState(mock);
+            }
+        }
+        if (IsKeyPressed(KEY_SPACE) && mock.players[localPlayer].occupied && !dizzyDemo && mockBombs.size() < maxbomb) {
+            const XY position = *mock.players[localPlayer].position;
+            const bool exists = std::any_of(mockBombs.begin(), mockBombs.end(),
+                [position](XY b) { return b.x == position.x && b.y == position.y; });
+            if (!exists) mockBombs.push_back(position);
+        }
+        mock.bombs = mockBombs; game.SetState(mock);
+        BeginDrawing(); ClearBackground(UIColors::Background);
+        game.Draw(deathAnimationDemo ? "MOCK DEATH ANIMATION - REPEATS EVERY 2S" :
+                  invisibleDemo ? "MOCK - CORAL INVISIBLE (SELF VISIBLE) - M: MAP" :
+                  minimapDemo ? "MOCK - GLOBAL PLAYERS / BOMBS IN CAMERA VIEW - M: MAP" :
+                  collisionDemo ? "MOCK CONTACT SPARK - REPEATS EVERY 2S" :
+                  effectsDemo ? "MOCK FX DEMO - CONFIRMED CELLS ONLY - REPEATS EVERY 2S" :
+                  deadDemo ? "MOCK - SPECTATE: CLICK / 1-4 - M: MAP" :
+                  walkDemo ? "OFFLINE WALK DEMO - MOCK SERVER POSITIONS" :
+                  "MOCK - WASD / ARROWS: MOVE - SPACE: BOMB - M: MAP");
         EndDrawing();
-        if (screenshotPath != nullptr && ++renderedFrames == 3) {
-            TakeScreenshot(screenshotPath);
-            break;
+        const double captureAt=screenshotAfter>=0 ? screenshotAfter : deathAnimationDemo?0.85:collisionDemo?0.75:effectsDemo?0.85:0;
+        if (screenshotPath && ++frames>=3 && GetTime()-demoStart>=captureAt) {
+            TakeScreenshot(screenshotPath); break;
         }
     }
-    unload();
+    game.Unload(); assets.Unload(); CloseWindow();
     return 0;
 }

@@ -16,6 +16,7 @@ public:
     bool Update(bool enabled = true);
 
     void Draw(bool enabled = true) const;
+    void CancelPress() { frame_ = 0; pressedInside_ = false; }
 
 private:
     Texture2D& texture_;

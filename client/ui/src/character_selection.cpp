@@ -14,7 +14,7 @@ struct CharacterInfo {
     const char* description;
     bool passive;
 };
-constexpr std::array<CharacterInfo, 4> characters = {{
+constexpr std::array<CharacterInfo, ROOM_CHARACTER_COUNT> characters = {{
     {"CORAL", UIColors::Coral, "INVISIBILITY",
      "短時間內隱藏自己，讓其他玩家無法看見你。", false},
     {"HONEY", UIColors::Honey, "EXTRA LIFE",
@@ -71,7 +71,7 @@ bool HasFrame(const CharacterSprite& sprite) {
 
 CharacterSelection::CharacterSelection(Texture2D& card, Texture2D& button, Texture2D& redButton, Font& font,
                                      Font& detailFont, Font& bodyFont,
-                                     const std::array<CharacterSprite, 4>& sprites)
+                                     const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& sprites)
     : card_(card), font_(font), detailFont_(detailFont), bodyFont_(bodyFont), sprites_(sprites),
       confirm_(button, {372, 616, 216, 72}, "CONFIRM", detailFont, 42, UIColors::ButtonText),
       cancel_(redButton, {372, 616, 216, 72}, "CANCEL", detailFont, 42, UIColors::RedButtonText) {
@@ -81,7 +81,7 @@ CharacterSelection::CharacterSelection(Texture2D& card, Texture2D& button, Textu
 }
 
 std::optional<CharacterId> CharacterSelection::LocalConfirmed() const {
-    if (state_.localSlot < 0 || state_.localSlot >= 4) return std::nullopt;
+    if (state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS) return std::nullopt;
     const auto& local = state_.players[state_.localSlot];
     if (local.occupied && local.confirmed && Valid(*local.confirmed)) return local.confirmed;
     return std::nullopt;
@@ -115,42 +115,44 @@ bool CharacterSelection::IsCountdownExpired() const {
 }
 
 bool CharacterSelection::CanConfirm() const {
-    if (!state_.selectionOpen || IsCountdownExpired() || state_.localSlot < 0 || state_.localSlot >= 4 ||
+    // The displayed clock is presentation only. The host's selectionOpen decides
+    // whether requests are enabled, including when the displayed time reaches zero.
+    if (!state_.selectionOpen || !state_.confirmAllowed || state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS ||
         !state_.players[state_.localSlot].occupied || LocalConfirmed()) return false;
-    for (int p = 0; p < 4; ++p) {
-        const auto& player = state_.players[p];
-        if (p != state_.localSlot && player.occupied && player.confirmed == preview_) return false;
-    }
-    return true;
+    return (state_.confirmableMask & (1u << static_cast<int>(preview_))) != 0;
 }
 
 CharacterSelectionRequest CharacterSelection::Update() {
     const auto confirmed = LocalConfirmed();
+    bool previewClicked = false;
     const auto mouse = GetMousePosition();
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         pressedCard_ = -1;
-        if (state_.selectionOpen && !confirmed) {
-            for (int i = 0; i < 4; ++i)
+        if (state_.selectionOpen && state_.previewAllowed && !confirmed) {
+            for (int i = 0; i < ROOM_CHARACTER_COUNT; ++i)
                 if (CheckCollisionPointRec(mouse, CardBounds(i))) pressedCard_ = i;
         }
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-        if (state_.selectionOpen && !confirmed && pressedCard_ >= 0 &&
-            CheckCollisionPointRec(mouse, CardBounds(pressedCard_)))
+        if (state_.selectionOpen && state_.previewAllowed && !confirmed && pressedCard_ >= 0 &&
+            CheckCollisionPointRec(mouse, CardBounds(pressedCard_))) {
             preview_ = static_cast<CharacterId>(pressedCard_);
+            previewClicked = true;
+        }
         pressedCard_ = -1;
     }
     const bool confirmClicked = confirm_.Update(CanConfirm());
-    const bool cancelClicked = cancel_.Update(state_.selectionOpen && !IsCountdownExpired() &&
+    const bool cancelClicked = cancel_.Update(state_.selectionOpen &&
                                               state_.cancelAllowed && confirmed.has_value());
-    if (!state_.selectionOpen || IsCountdownExpired() || state_.localSlot < 0 || state_.localSlot >= 4 ||
+    if (!state_.selectionOpen || state_.localSlot < 0 || state_.localSlot >= ROOM_MAX_PLAYERS ||
         !state_.players[state_.localSlot].occupied) return {};
     if (confirmed && cancelClicked) return {CharacterSelectionAction::CancelRequested, std::nullopt};
     if (CanConfirm() && confirmClicked) return {CharacterSelectionAction::ConfirmRequested, preview_};
+    if (previewClicked) return {CharacterSelectionAction::PreviewRequested, preview_};
     return {};
 }
 
-void CharacterSelection::Draw(const char* status) const {
+void CharacterSelection::Draw(const char* status, Color statusColor) const {
     Center(detailFont_, "SELECT CHARACTER", {0, 30, 960, 64}, 42, UIColors::Text);
     const auto localConfirmed = LocalConfirmed();
     const auto remaining = GetSecondsRemaining();
@@ -161,7 +163,8 @@ void CharacterSelection::Draw(const char* status) const {
     Text(font_, hint, {156, 98}, 16, UIColors::SecondaryText);
     std::string timer = state_.selectionOpen ? "TIME LEFT --:--" : "SELECTION ENDED";
     Color timerColor = UIColors::SecondaryText;
-    if (state_.selectionOpen && remaining) {
+    // A display clock may continue while C temporarily disables interaction.
+    if (remaining) {
         const int minutes = *remaining / 60;
         const int seconds = *remaining % 60;
         timer = "TIME LEFT " + std::string(minutes < 10 ? "0" : "") + std::to_string(minutes) +
@@ -172,7 +175,7 @@ void CharacterSelection::Draw(const char* status) const {
     const auto timerSize = MeasureTextEx(bodyFont_, timer.c_str(), 24, spacing);
     Text(bodyFont_, timer, {804 - timerSize.x, 94}, 24, timerColor);
     bool missingSprite = false;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < ROOM_CHARACTER_COUNT; ++i) {
         const auto r = CardBounds(i);
         const auto& info = characters[i];
         if (card_.id != 0) DrawTexturePro(card_, {0, 0, 48, 64}, r, {0, 0}, 0, WHITE);
@@ -208,9 +211,9 @@ void CharacterSelection::Draw(const char* status) const {
             Center(font_, "?", {r.x + 51, r.y + 42, 42, 54}, 32, UIColors::SecondaryText);
             Center(bodyFont_, "NO SPRITE", {r.x, r.y + 102, 144, 20}, 12, UIColors::SecondaryText);
         }
-        std::array<int, 4> occupants{};
+        std::array<int, ROOM_MAX_PLAYERS> occupants{};
         int tagCount = 0;
-        for (int p = 0; p < 4; ++p) {
+        for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
             const auto& player = state_.players[p];
             if (player.occupied && player.confirmed == static_cast<CharacterId>(i))
                 occupants[tagCount++] = p;
@@ -256,7 +259,7 @@ void CharacterSelection::Draw(const char* status) const {
     int participants = 0;
     int confirmedCount = 0;
     std::string waiting;
-    for (int p = 0; p < 4; ++p) {
+    for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
         const auto& player = state_.players[p];
         if (!player.occupied) continue;
         ++participants;
@@ -280,11 +283,115 @@ void CharacterSelection::Draw(const char* status) const {
     const std::string progressHint = participants == 0 ? "WAITING FOR PLAYERS" :
         waiting.empty() ? "ALL CONFIRMED - WAITING FOR SERVER" : "WAITING FOR " + waiting;
     Center(font_, progressHint, {156, 572, 648, 24}, 16, UIColors::SecondaryText);
-    if (localConfirmed) cancel_.Draw(state_.selectionOpen && !IsCountdownExpired() && state_.cancelAllowed);
+    if (localConfirmed) cancel_.Draw(state_.selectionOpen && state_.cancelAllowed);
     else confirm_.Draw(CanConfirm());
 
     Center(bodyFont_, missingSprite ? "CHARACTER SPRITES MISSING - PLACEHOLDERS" : status,
-           {0, 696, 960, 24}, 24, UIColors::SecondaryText);
+           {0, 696, 960, 24}, 24, statusColor);
     if (card_.id == 0)
         Center(bodyFont_, "MISSING character_card.png - PLACEHOLDER", {0, 334, 960, 18}, 12, UIColors::Error);
+}
+
+namespace {
+void RevealPanel(Rectangle r) {
+    DrawRectangleRec({r.x+6,r.y,r.width-12,r.height},UIColors::Panel);
+    DrawRectangleRec({r.x+3,r.y+3,r.width-6,r.height-6},UIColors::Panel);
+    DrawRectangleRec({r.x,r.y+6,r.width,r.height-12},UIColors::Panel);
+    PixelOutline(r,UIColors::Text);
+}
+void RevealSprite(const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& sprites,
+                  std::optional<CharacterId> id, Rectangle area, int scale, const Font& font) {
+    if (!id || !Valid(*id) || !HasFrame(sprites[static_cast<int>(*id)])) {
+        Center(font,"?",area,32,UIColors::WaitingText);
+        return;
+    }
+    const auto& sprite=sprites[static_cast<int>(*id)];
+    // Use the complete 24x24 standing frame, including transparent padding.
+    const float w=sprite.standingFrame.width*scale,h=sprite.standingFrame.height*scale;
+    DrawTexturePro(sprite.texture,sprite.standingFrame,
+        {std::round(area.x+(area.width-w)/2),std::round(area.y+(area.height-h)/2),w,h}, {0,0},0,WHITE);
+}
+std::vector<std::string> RevealLines(const Font& font, const char* text, float size, float maxWidth) {
+    std::vector<std::string> result;
+    std::string line;
+    for (const char* p=text; *p;) {
+        int bytes=0; GetCodepointNext(p,&bytes); if (bytes<=0) bytes=1;
+        std::string glyph(p,static_cast<std::size_t>(bytes)); p+=bytes;
+        if (glyph=="\n") {result.push_back(line);line.clear();continue;}
+        if (!line.empty() && MeasureTextEx(font,(line+glyph).c_str(),size,spacing).x>maxWidth) {
+            result.push_back(line);line.clear();
+        }
+        line+=glyph;
+    }
+    result.push_back(line);
+    return result;
+}
+// The current server skill.c is a placeholder and game_skill_use has no effects.
+// These are explicitly labelled design previews, not claims of working skills.
+constexpr std::array<const char*,ROOM_CHARACTER_COUNT> revealDescriptions={{
+    "規劃：按 Q 隱形，暫時讓其他玩家看不見你。",
+    "規劃：被動擁有額外生命。",
+    "規劃：按 Q 放置傳送門；再次按 Q，\n傳回先前放置的位置。",
+    "規劃：按 Q 暫時打亂其他玩家的移動方向。"
+}};
+}
+
+CharacterReveal::CharacterReveal(const Font& font,const Font& titleFont,const Font& bodyFont,
+    const std::array<CharacterSprite,ROOM_CHARACTER_COUNT>& sprites)
+    : font_(font),titleFont_(titleFont),bodyFont_(bodyFont),sprites_(sprites) {}
+void CharacterReveal::SetState(const CharacterSelectionState& state) {state_=state;}
+std::optional<CharacterId> CharacterReveal::GetLocalCharacter() const {
+    if (state_.localSlot<0 || state_.localSlot>=ROOM_MAX_PLAYERS) return std::nullopt;
+    const auto& p=state_.players[state_.localSlot];
+    return p.occupied && p.confirmed && Valid(*p.confirmed) ? p.confirmed : std::nullopt;
+}
+std::vector<int> CharacterReveal::GetOtherSlots() const {
+    std::vector<int> slots;
+    if (state_.localSlot<0 || state_.localSlot>=ROOM_MAX_PLAYERS || !state_.players[state_.localSlot].occupied) return slots;
+    for (int p=0;p<ROOM_MAX_PLAYERS;++p)
+        if (p!=state_.localSlot && state_.players[p].occupied) slots.push_back(p);
+    return slots;
+}
+const char* CharacterReveal::CharacterName(CharacterId id) {
+    return Valid(id) ? characters[static_cast<int>(id)].name : "AWAITING DATA";
+}
+void CharacterReveal::Draw() const {
+    const auto local=GetLocalCharacter();
+    const Color accent=local ? characters[static_cast<int>(*local)].color : UIColors::PlayerTag;
+    Center(font_,"YOUR CHARACTER",{0,16,960,24},16,UIColors::WaitingText);
+    Center(titleFont_,"READY FOR BATTLE!",{0,45,960,64},48,UIColors::Text);
+    DrawRectangleRec({432,118,96,6},accent);
+    RevealPanel({156,146,648,354});
+    DrawRectangleRec({174,158,612,6},accent);
+    RevealSprite(sprites_,local,{420,166,120,120},5,font_);
+    Center(bodyFont_,local ? CharacterName(*local) : "AWAITING CHARACTER",{176,284,608,48},42,UIColors::Text);
+    if (local) {
+        const auto& info=characters[static_cast<int>(*local)];
+        Center(bodyFont_,info.skill,{176,334,608,34},28,UIColors::Text);
+        Center(font_,info.passive ? "PASSIVE / PLANNED" : "ACTIVE / PLANNED",{176,374,608,20},16,UIColors::WaitingText);
+        const auto lines=RevealLines(bodyFont_,revealDescriptions[static_cast<int>(*local)],28,600);
+        for (std::size_t i=0;i<lines.size();++i)
+            Center(bodyFont_,lines[i],{180,403+static_cast<float>(i)*34,600,32},28,UIColors::Text);
+        Center(titleFont_,"SKILL NOT YET AVAILABLE",{176,476,608,16},12,UIColors::WaitingText);
+    } else Center(bodyFont_,"WAITING FOR SERVER DATA",{176,368,608,60},28,UIColors::WaitingText);
+
+    Center(font_,"OTHER PLAYERS",{156,520,648,24},16,UIColors::WaitingText);
+    const auto others=GetOtherSlots();
+    constexpr float cardWidth=160,gap=16;
+    const float total=others.empty()?0:others.size()*cardWidth+(others.size()-1)*gap;
+    for (std::size_t i=0;i<others.size();++i) {
+        const int p=others[i];
+        const auto confirmed=state_.players[p].confirmed;
+        const auto id=confirmed && Valid(*confirmed) ? confirmed : std::nullopt;
+        const Rectangle r={std::round((960-total)/2+i*(cardWidth+gap)),548,cardWidth,112};
+        RevealPanel(r);
+        DrawRectangleRec({r.x+12,r.y+8,r.width-24,3},id?characters[static_cast<int>(*id)].color:UIColors::Empty);
+        Center(font_,"P"+std::to_string(p+1),{r.x,r.y+14,r.width,20},16,UIColors::Text);
+        RevealSprite(sprites_,id,{r.x+56,r.y+26,48,48},2,font_);
+        Center(titleFont_,id?CharacterName(*id):"AWAITING DATA",{r.x+8,r.y+77,r.width-16,28},id?24:12,UIColors::Text);
+    }
+    if (others.empty()) Center(font_,"WAITING FOR ROOM DATA",{156,568,648,40},16,UIColors::WaitingText);
+    const bool passive=local && characters[static_cast<int>(*local)].passive;
+    Center(font_,passive ? "WASD / ARROWS - MOVE   SPACE - BOMB   PASSIVE - EXTRA LIFE / PLANNED" :
+        "WASD / ARROWS - MOVE   SPACE - BOMB   SKILLS NOT YET AVAILABLE",{16,688,928,24},16,UIColors::WaitingText);
 }

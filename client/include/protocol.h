@@ -1,5 +1,5 @@
-#ifndef PROTOCAL_H
-#define PROTOCAL_H
+#ifndef PROTOCOL_H
+#define PROTOCOL_H
 
 #include "client_state.h"
 
