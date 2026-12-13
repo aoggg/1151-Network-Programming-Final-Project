@@ -48,7 +48,7 @@ typedef struct{
 }GameSkillResult;
 
 typedef struct {
-    int mover_id;
+    int mover_id, bomb_id;
     XY mover_pos, temp_pos, direction_pos;
 
     int collided;

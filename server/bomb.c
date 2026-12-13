@@ -41,6 +41,7 @@ int bomb_put(Game *game, int player_id, MoveResult *res){
             res->mover_id = i;
             game->map[game->player[player_id].pos.x][game->player[player_id].pos.y] = bomb;
             game->player[player_id].bomb_used += 1;
+            res->bomb_id = i;
             return Game_SUCCESS;
         }
     }

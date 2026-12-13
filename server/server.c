@@ -493,7 +493,7 @@ static void handle_command(ClientSession *sessions, int client_id,
                     send_error(session->fd, "PUT_BOMB", room_error(result, "PUT_BOMB"));
                 return;
             }
-            send_ok(session->fd, "PUT_BOMB", 0, 0);
+            send_ok(session->fd, "PUT_BOMB", 1, res.bomb_id);
             broadcast_game_event(session->room_id,
                                 GAME_BROADCAST_BOMBPUT, res.mover_id, res.mover_pos.x, res.mover_pos.y, NULL);
             return;

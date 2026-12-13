@@ -326,15 +326,13 @@ ERROR SKILL INVALID_ROOM_STATE\n
 ERROR SKILL INVAILD_PLAYER\n
 ERROR SKILL INVAILD_STATE\n
 ERROR SKILL SKILL_NOT_ENABLE\n
-ERROR SKILL SKILL_USING\n
 ERROR SKILL NOT_ACTIVE_SKILL\n
 ~~~
 
 | 錯誤碼 | 情況 |
 |---|---|
 | INVAILD_STATE | 玩家處於暈眩（dizzy）或已死亡。 |
-| SKILL_NOT_ENABLE | 技能冷卻中；或傳送時傳送門上有其他玩家或炸彈（傳送門保留，可稍後再試）。 |
-| SKILL_USING | 隱形或操作調換仍在持續中。 |
+| SKILL_NOT_ENABLE | 技能目前不能用：隱形或操作調換仍在持續中、技能冷卻中，或傳送時傳送門上有其他玩家或炸彈（傳送門保留，可稍後再試）。 |
 | NOT_ACTIVE_SKILL | EXTRA_LIFE 是被動技能，不能手動使用。 |
 
 各技能規則：
