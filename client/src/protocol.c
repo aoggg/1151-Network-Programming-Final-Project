@@ -145,9 +145,11 @@ void handle_state_change(const char *msg, ClientState *client) {
         return;
     }
     
-    client->state = (State)state;
     
-    if (state == Wait_For_Join) {
+    
+    if (state == Wait_For_Join &&
+        (client->state == Select_Character ||
+         client->state == Select_Character_Countdown)) {
         client->is_ready = 0;
         for (int i = 0; i < ROOM_MAX_PLAYERS; i++) {
             client->character_id[i] = -1;
@@ -159,6 +161,8 @@ void handle_state_change(const char *msg, ClientState *client) {
             exit(1);
         }
     }
+
+    client->state = (State)state;
 }
 
 void handle_player_selected(const char *msg, ClientState *client) {
