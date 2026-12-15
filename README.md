@@ -2,12 +2,26 @@
 
 ## 開始之前
 
-請先安裝 Git、CMake 3.16 以上版本、make，以及支援 C++17 的 C／C++ 編譯器。macOS 可透過 `xcode-select --install` 安裝編譯工具。
+請先安裝 Git、CMake 3.16 以上版本、make，以及支援 C++17 的 C／C++ 編譯器。
 
-下載專案後，在專案根目錄執行以下指令，取得 GUI 使用的 raylib submodule。
+macOS 可透過 `xcode-select --install` 安裝編譯工具。
+
+Linux（Ubuntu／Debian／WSL）除了編譯工具，還需要 raylib 使用的 X11／OpenGL 開發套件，否則 CMake 會出現 `RandR headers not found` 之類的錯誤：
 
 ```sh
-cd np-project
+sudo apt update
+sudo apt install -y build-essential cmake git \
+    libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+    libgl1-mesa-dev libxkbcommon-dev
+```
+
+若安裝套件前已經執行過 `cmake`，請先刪除 `build` 資料夾（`rm -rf build`）再重新設定，CMake 會沿用上次找不到套件的結果。
+
+在 WSL 開啟 GUI 視窗需要 WSLg（Windows 11 或較新版 Windows 10 內建）。執行 `echo $DISPLAY` 有輸出（通常是 `:0`）才能開視窗；沒有輸出時，在 Windows PowerShell 執行 `wsl --update`，再以 `wsl --shutdown` 重開 WSL。
+
+下載專案後，進入專案根目錄執行以下指令，取得 GUI 使用的 raylib submodule。
+
+```sh
 git submodule update --init --recursive external/raylib
 ```
 
@@ -158,6 +172,8 @@ make -C unpv13e/libfree
 
 完成後應有 `unpv13e/lib/unp.h` 和 `unpv13e/libunp.a`。若本機已有可用的程式庫，可直接編譯專案。
 
+Linux 可以略過 `make -C unpv13e/libfree`。這一步在 Linux 會出現 `inet_ntop.c: argument 'size' doesn't match prototype` 的錯誤，原因是 UNP 自帶的 `inet_ntop` 與 glibc 的宣告不一致；glibc 本身已提供 `inet_ntop`／`inet_pton`，略過後 Server 與 Client 都能正常編譯。
+
 ```sh
 make -C server
 make -C client
@@ -177,6 +193,23 @@ make -C server test
 ```
 
 Server 使用 TCP 8888 埠。跨電腦測試時，將 `127.0.0.1` 換成 Server 的 IPv4 位址。
+
+Server 跑在 WSL2 時，預設的 NAT 網路只允許本機 Windows 連進 WSL，其他電腦連不到。需要跨電腦測試時，擇一設定：
+
+- 在 Windows 的 `%UserProfile%\.wslconfig` 加入以下設定，再執行 `wsl --shutdown` 重開 WSL，之後使用 Windows 主機的 IPv4 位址連線。
+
+  ```ini
+  [wsl2]
+  networkingMode=mirrored
+  ```
+
+- 或以系統管理員身分在 PowerShell 設定埠轉送（`<WSL_IP>` 為 WSL 內 `hostname -I` 顯示的位址，WSL 重開後可能改變）：
+
+  ```powershell
+  netsh interface portproxy add v4tov4 listenport=8888 listenaddress=0.0.0.0 connectport=8888 connectaddress=<WSL_IP>
+  ```
+
+兩種方式都需要在 Windows 防火牆允許 TCP 8888 的連入連線。
 
 在 GUI 按「建立房間」，另一個 Client 可輸入畫面上的房號並按「加入房間」。
 
