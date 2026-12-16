@@ -28,7 +28,7 @@ int game_init(Game *game, int player_cnt, int *playerid, int *character_select){
     int mapid = force ? atoi(force) : rand() % MAP_COUNT + 1;
     if (mapid < 1 || mapid > MAP_COUNT)
         mapid = 1;
-    if(map_init(game, mapid)) return Game_ERROR_MAP; 
+    if(map_init(game, mapid) < 0) return Game_ERROR_MAP; 
     game->player_cnt = player_cnt;
     game->map_id = mapid;
 

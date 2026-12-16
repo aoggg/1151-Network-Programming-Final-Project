@@ -206,16 +206,20 @@ int room_change_state(void)
             
             if(clock_gettime(CLOCK_MONOTONIC, &room->timeout) < 0)
                 return ROOM_ERROR_CLOCK;
-            room->timeout.tv_sec += 3;
-            room->state = Game_Start_Countdown;
-            room->timeout_used = 1;
             int mem_id[ROOM_MAX_PLAYERS], character_select[ROOM_MAX_PLAYERS];
             for(int i = 0; i < ROOM_MAX_PLAYERS; i++){ 
                 mem_id[i] = i;
                 if(room->player[i].client_fd == -1) mem_id[i] = -1;
                 character_select[i] = room->player[i].character_id;
             }
-            game_init(&(room->game), room->client_cnt, mem_id, character_select);
+            int r = game_init(&(room->game), room->client_cnt, mem_id, character_select);
+            if(r < 0){
+                printf("game_init_error\n");
+                return r;
+            }
+            room->timeout.tv_sec += 3;
+            room->state = Game_Start_Countdown;
+            room->timeout_used = 1;
             break;
 
         case Game_Start_Countdown:

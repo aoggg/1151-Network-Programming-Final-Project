@@ -758,7 +758,7 @@ int protocol_format_map_id(char *output, size_t capacity, int mapid)
     return finish_format(written, capacity);
 }
 
-int protocol_format_room_closed_for_server(char *output, size_t capacity);
+int protocol_format_room_closed_for_server(char *output, size_t capacity)
 {
     int written;
 
