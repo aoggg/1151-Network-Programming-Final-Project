@@ -69,7 +69,7 @@ static const char *command_name(ProtocolCommandType type)
 
 static int send_message(int fd, const char *message, size_t length)
 {
-    if (fd < 0 || message == NULL)
+    if (fd < 0 || fd == robot_fd || message == NULL)
         return -1;
     if (writen(fd, message, length) < 0) {
         err_ret("send to client fd %d failed", fd);
@@ -585,7 +585,10 @@ static void handle_command(ClientSession *sessions, int client_id,
             send_ok(session->fd, "READY", 0, 0);
             broadcast_room_event(session->room_id,
                                 ROOM_BROADCAST_READY, session->fd, 1, 0);
-
+            if (room_add_robot() > 0) {
+                broadcast_room_event(session->room_id, ROOM_BROADCAST_MEMBERS, -1, 0, 0);
+                broadcast_room_event(session->room_id, ROOM_BROADCAST_READY, robot_fd, 1, 0);
+            }            
             result = room_all_ready();
             if(result == ROOM_ALL_READY){
                 int state_result = room_change_state();
@@ -632,6 +635,12 @@ static void handle_command(ClientSession *sessions, int client_id,
             send_ok(session->fd, "SELECT", 0, 0);
             broadcast_room_event(session->room_id,
                                 ROOM_BROADCAST_SELECTED, session->fd, command->character_id, 1);
+            if(result != ROOM_ALL_SELECT && room_has_robot() > 0){
+                int ch = random_charactor(robot_fd);
+                if (ch >= 0)
+                    broadcast_room_event(session->room_id, ROOM_BROADCAST_SELECTED, robot_fd, ch, 1);
+                result = ROOM_ALL_SELECT;               
+            }
             if(result == ROOM_ALL_SELECT){
                 int state_result = room_change_state();
                     if (state_result < 0){
@@ -821,6 +830,31 @@ static void check_room_close(Network *net){
         }
         
     }
+}
+static struct timespec next = {0,0};
+static void robot_timeout(ChildInfo *info){
+    struct timespec now;
+    if(room_has_robot() <= 0) return;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (now.tv_sec < next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec < next.tv_nsec)) return;
+    next = now;
+    next.tv_nsec += 250 * 1000000L;
+    if(next.tv_nsec >= 1000000000L){
+        next.tv_nsec -= 1000000000L;
+        next.tv_sec++;
+    }    
+    int dir = 0;
+    int act = room_robot_movement(&dir);
+    if(act <= 0) return;
+    ProtocolCommand command;
+    memset(&command, 0, sizeof(ProtocolCommand));
+    command.type = (act == ROBOT_MOVE) ? PROTOCOL_COMMAND_MOVE : PROTOCOL_COMMAND_PUT_BOMB;
+    command.direction = dir;
+    ClientSession session;
+    session.fd = robot_fd;
+    session.room_id = info->room_id;
+    int action = 0;
+    handle_command(&session, 0, &command, info, &action);
 }
 
 static void timeout_check(ClientSession *sessions, ChildInfo *info, Network *net){
@@ -1013,7 +1047,7 @@ static void timeout_check(ClientSession *sessions, ChildInfo *info, Network *net
                     return;
                 }
                 broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Wait_For_Join, 0);
-
+                room_remove_robot();
                 break;
             }    
             }
@@ -1213,6 +1247,7 @@ int server_main(Network *net)
 
         if(pid == 0){
             timeout_check(sessions, &info, net);
+            robot_timeout(&info);
             if(net->clients[MaxClinet + 1 + info.room_id].fd < 0){
                 exit(0);
             }

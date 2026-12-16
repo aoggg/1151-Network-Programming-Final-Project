@@ -52,7 +52,7 @@ int room_init(int connfd, int roomid)
     myroom->timeout.tv_nsec = 0;
     myroom->room_id = roomid;
     myroom->client_cnt = 1;
-
+    myroom->robot_exist = 0;
     return roomid;
 }
 
@@ -109,6 +109,8 @@ int room_leave( int connfd)
     if(player_index < 0) return player_index;
     if(room->state != Wait_For_Join) return ROOM_ERROR_INVALID_STATE;
 
+    if (connfd == robot_fd) room->robot_exist = 0;
+
     room->client_cnt -= 1;
     // for(int i = player_index; i < ROOM_MAX_PLAYERS - 1; i++)
     //     room->player[i] = room->player[i + 1];
@@ -117,6 +119,7 @@ int room_leave( int connfd)
     if(room->client_cnt == 0){
         room_close();
     }
+    
     // else if(room->room_owner_fd == connfd){
     //     room->room_owner_fd = room->player[0].client_fd;
     // }
@@ -141,7 +144,13 @@ void room_disconnect(int connfd){
     // for(int i = player_index; i < ROOM_MAX_PLAYERS - 1; i++)
     //     room->player[i] = room->player[i + 1];
     player_reset(&room->player[player_index]);
-
+    if (room->robot_exist && room->client_cnt == 1) {
+        int bot_index = find_player_index(room, robot_fd);
+        if (bot_index >= 0)
+            player_reset(&room->player[bot_index]);
+        room->robot_exist = 0;
+        room->client_cnt = 0;
+    }
     if(room->client_cnt == 0){
         room_close();
     }
@@ -644,10 +653,50 @@ int room_return_end(void){
     return ROOM_SUCCESS;
 }
 
-int game_map_id(){
+int game_map_id(void){
     Room *room;
     get_room(&room);
 
     return room->game.map_id;
 
+}
+
+int room_add_robot(void){
+    Room *room;
+    int result = get_room(&room);
+    if (result < 0) return result;
+    if(room->client_cnt != 1) return ROOM_ERROR_INVALID_STATE;
+    result = room_join(robot_fd);
+    if (result < 0) return result;
+    room->robot_exist = 1;
+    return player_ready(robot_fd);
+
+}
+
+int room_has_robot(void){
+    Room *room;
+    int result = get_room(&room);
+    if (result < 0) return result;
+    return room->robot_exist;
+    
+}
+
+int room_robot_movement(int *dir){
+    Room *room;
+    int result = get_room(&room);
+    if(result < 0) return result;
+    if(room->state != Game_Start) return ROOM_ERROR_INVALID_STATE;
+    if(!room->robot_exist) return 0;
+
+    int self = find_player_index(room, robot_fd);
+    if(self < 0) return 0;
+    return robot_decide(&room->game, self, dir);
+}
+
+int room_remove_robot(void){
+    Room *room;
+    int result = get_room(&room);
+    if (result < 0) return result;
+    if (!room->robot_exist) return 0;
+    return room_leave(robot_fd);
 }

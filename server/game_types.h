@@ -15,6 +15,7 @@
 #include "unp.h"
 #include "common.h"
 
+#define robot_fd 1000000
 
 typedef enum {
     Game_SUCCESS = 1,

@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include "game.h"
 #include "common.h"
-
+#include "robot.h" 
 
 typedef enum {
     ROOM_SUCCESS = 1,
@@ -55,7 +55,7 @@ typedef struct{
 
 typedef struct{
     struct timespec timeout;
-    int timeout_used, room_id, client_cnt;
+    int timeout_used, room_id, client_cnt, robot_exist;
     Player player[ROOM_MAX_PLAYERS];
     State state;
     Game game;
@@ -111,5 +111,13 @@ int player_unready(int connfd);
 
 int unselect_character(int connfd);
 
-int game_map_id();
+int game_map_id(void);
+
+int room_add_robot(void);
+
+int room_has_robot(void);
+
+int room_robot_movement(int *dir);
+
+int room_remove_robot(void);
 #endif
