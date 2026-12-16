@@ -24,9 +24,14 @@ static int timespec_reached(const struct timespec *now,
 int game_init(Game *game, int player_cnt, int *playerid, int *character_select){
     if(player_cnt <= 0)
         return Game_ERROR_NO_PLAYER;
-
-    map_init(game, 0);
+    const char *force = getenv("FORCE_MAP");
+    int mapid = force ? atoi(force) : rand() % MAP_COUNT + 1;
+    if (mapid < 1 || mapid > MAP_COUNT)
+        mapid = 1;
+    if(map_init(game, mapid)) return Game_ERROR_MAP; 
     game->player_cnt = player_cnt;
+    game->map_id = mapid;
+
     for(int i = 0; i < 4; i++){
         game->player[i].state = not_exist;
         game->rank[i] = 0;

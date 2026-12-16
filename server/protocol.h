@@ -35,7 +35,8 @@ typedef enum {
     PROTOCOL_COMMAND_UNREADY,
     PROTOCOL_COMMAND_UNSELECT, 
     PROTOCOL_COMMAND_SERVER_ROOM_ID,
-    PROTOCOL_COMMAND_CLIENT_DISCONNECT 
+    PROTOCOL_COMMAND_CLIENT_DISCONNECT,
+    PROTOCOL_COMMAND_ROOM_CLOSED
 } ProtocolCommandType;
 
 typedef enum {
@@ -116,4 +117,7 @@ int protocol_format_room_leave_fail_for_server(char *output, size_t capacity);
 int protocol_format_room_create_fail_for_server(char *output, size_t capacity, int slot);
 int protocol_format_room_join_fail_for_server(char *output, size_t capacity, int slot);
 int protocol_format_client_disconnect_for_server(char *output, size_t capacity);
+int protocol_format_map_id(char *output, size_t capacity, int mapid);
+int protocol_format_room_closed_for_server(char *output, size_t capacity);
+
 #endif

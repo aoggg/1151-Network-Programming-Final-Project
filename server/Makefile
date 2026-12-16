@@ -6,9 +6,10 @@ CFLAGS = -Wall -Wextra -I$(UNP_DIR)/lib -I..
 
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 PROJECT_DIR := $(abspath $(MAKEFILE_DIR)/..)
-MAP_FILE := $(PROJECT_DIR)/maps/arena.txt
 
-CFLAGS += -DMAP_PATH='"$(MAP_FILE)"'
+MAP_DIR := $(PROJECT_DIR)/maps
+MAP_COUNT := $(words $(wildcard $(MAP_DIR)/map*.txt))
+CFLAGS += -DMAP_DIR='"$(MAP_DIR)"' -DMAP_COUNT=$(MAP_COUNT)
 
 LIBS = $(UNP_DIR)/libunp.a
 

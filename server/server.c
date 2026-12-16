@@ -13,6 +13,7 @@ typedef struct {
 typedef struct {
     int fd[4];
     int room_id, socket_pair_idx, room_created;
+    pid_t parent_pid;
 } ChildInfo;
 
 typedef enum {
@@ -20,7 +21,8 @@ typedef enum {
     ROOM_BROADCAST_READY,
     ROOM_BROADCAST_SELECTED, 
     ROOM_BROADCAST_STATE_CHANGE, 
-    ROOM_BROADCAST_RETURN_MEMBERS
+    ROOM_BROADCAST_RETURN_MEMBERS, 
+    ROOM_BROADCAST_MAP
 } RoomBroadcastType;
 
 int is_main = 1;
@@ -150,6 +152,9 @@ static void broadcast_room_event(int room_id,
         break;
     case ROOM_BROADCAST_RETURN_MEMBERS:
         length = protocol_format_room_return_members(message, sizeof(message), member_ids);
+        break;
+    case ROOM_BROADCAST_MAP:
+        length = protocol_format_map_id(message, sizeof(message), value);
         break;
     }
 
@@ -370,6 +375,7 @@ static int create_child(pid_t *pid, ChildInfo *info, int connfd, Network *net, i
         socket_pair[idx][0] = socket_pair[idx][1] = -1;
         return -1;
     }
+    pid_t ppid = getpid();
     pid_t p = fork();
     if(p < 0){
         close(socket_pair[idx][0]);
@@ -379,6 +385,9 @@ static int create_child(pid_t *pid, ChildInfo *info, int connfd, Network *net, i
     }
     if(p == 0){
         *pid = 0;
+        info->parent_pid = ppid;
+        srand((unsigned)time(NULL) ^ (unsigned)getpid());
+
         child_reset(net);
         for(int k = 0; k < Max_room; k++){
             if(k == idx) continue;
@@ -403,6 +412,13 @@ static int create_child(pid_t *pid, ChildInfo *info, int connfd, Network *net, i
     pending_room[slot] = idx;
     waiting_create[slot] = 1;
     return 0;
+}
+
+static void child_exit(int roomid){
+    char message[MAXLINE];
+    int l = protocol_format_room_closed_for_server(message, sizeof(message));
+    write(socket_pair[roomid][1], message, l);
+    exit(0);
 }
 
 static void child_return_fd(Network *net, ClientSession *sessions, int slot, int rid)
@@ -448,6 +464,10 @@ static void main_handle_command(ClientSession *sessions, int client_id,
             }
             case PROTOCOL_COMMAND_CLIENT_DISCONNECT:{
                 *need_action = 10;
+                return;
+            }
+            case PROTOCOL_COMMAND_ROOM_CLOSED:{
+                *need_action = 11;
                 return;
             }
         }
@@ -500,7 +520,7 @@ static void handle_command(ClientSession *sessions, int client_id,
                     char message[MAXLINE];
                     int l = protocol_format_room_create_fail_for_server(message, sizeof(message), command->slot);
                     write(socket_pair[info->room_id][1], message, l);
-                    exit(0);
+                    child_exit(info->room_id);
                 }
                 char message[MAXLINE];
                 int l = protocol_format_room_create_ack_for_server(message, sizeof(message), command->slot);
@@ -896,11 +916,13 @@ static void timeout_check(ClientSession *sessions, ChildInfo *info, Network *net
                     return;
                 }
                 broadcast_room_event(i, ROOM_BROADCAST_STATE_CHANGE, -1, Game_Start_Countdown, 0);
+                broadcast_room_event(i, ROOM_BROADCAST_MAP, -1, game_map_id(), 0);
                 for(int j = 0; j < ROOM_MAX_PLAYERS; j++){
                     int posx, posy;
                     int result = game_init_position(j, &posx, &posy);
                     if(result > 0) broadcast_game_event(i, GAME_BROADCAST_MOVE, j, posx, posy, NULL);
                 }
+
                 break;
             }    
             case Game_Start_Countdown:{
@@ -1156,7 +1178,10 @@ int server_main(Network *net)
                     else if(need_action == 10){
                         net->client_num--;
                     }
-
+                    else if(need_action == 11){
+                        int roomid = i -(MaxClinet + 1);
+                        network_clild_close(net, socket_pair[roomid][0]);
+                    }
                 }
                 else if(pid == 0){
                     handle_command(sessions, i, &command, &info, &need_action);
@@ -1195,8 +1220,10 @@ int server_main(Network *net)
                 int remain = 0;
                 for (int k = 1; k <= MaxClinet; k++)
                     if (net->clients[k].fd >= 0) remain = 1;
-                if (remain == 0) exit(0);
+                if (remain == 0) child_exit(info.room_id);
             }
+            if (getppid() != info.parent_pid)
+                exit(0);
         }
     }
     for (int i = 1; i <= MaxClinet; i++)

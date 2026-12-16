@@ -15,10 +15,15 @@ int map_init(Game *game, int map_id){
     game->map_length = mapLength;
 
 
+    char path[512];
     FILE *fp;
-    if(map_id == 0 ) fp = fopen(MAP_PATH, "r" );
-    else fp = fopen(MAP_PATH, "r" );//TODO more map type
 
+    game->map_length = mapLength;
+    snprintf(path, sizeof(path), "%s/map%d.txt", MAP_DIR, map_id);
+    fp = fopen(path, "r");
+    if (fp == NULL)
+        return Game_ERROR_MAP;
+        
     for(int y = 0; y < mapLength; y++){
         for(int x = 0; x < mapLength; x++){
             char c;

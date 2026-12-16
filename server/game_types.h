@@ -38,7 +38,8 @@ typedef enum {
     Game_ERROR_INVALID_SKILL = -47,
     Game_ERROR_NOT_ACTIVE_SKILL = -48,
     Game_ERROR_PASSIVE_USED = -49,
-    Game_ERROR_TIMEOUT_NONEED = -50
+    Game_ERROR_TIMEOUT_NONEED = -50,
+    Game_ERROR_MAP = -51
 } GameResult;
 
 typedef struct{
@@ -73,7 +74,7 @@ typedef struct game
     Bomb bomb[maxbomb];
     int player_cnt;
     TileType map[20][20];
-    int map_length, portal_on_field;
+    int map_length, portal_on_field, map_id;
     XY portal_pos;
 }Game;
 

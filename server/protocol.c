@@ -183,6 +183,12 @@ ProtocolParseResult protocol_parse(char *message, size_t length,
         command->type = PROTOCOL_COMMAND_CLIENT_DISCONNECT;
         return PROTOCOL_PARSE_OK;
     }
+    if (strcmp(name, "ROOM_CLOSED") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_ROOM_CLOSED;
+        return PROTOCOL_PARSE_OK;
+    }
     return PROTOCOL_PARSE_UNKNOWN_COMMAND;
     
     
@@ -739,5 +745,25 @@ int protocol_format_client_disconnect_for_server(char *output, size_t capacity)
     if(output == NULL || capacity == 0)
         return -1;
     written = snprintf(output, capacity, "CLIENT_DISCONNECT\n");
+    return finish_format(written, capacity);
+}
+
+int protocol_format_map_id(char *output, size_t capacity, int mapid)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || mapid < 1 || mapid > MAP_COUNT)
+        return -1;
+    written = snprintf(output, capacity, "MAP %d\n", mapid);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_closed_for_server(char *output, size_t capacity);
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_CLOSED\n");
     return finish_format(written, capacity);
 }

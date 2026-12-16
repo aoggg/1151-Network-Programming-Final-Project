@@ -639,3 +639,11 @@ int room_return_end(void){
 
     return ROOM_SUCCESS;
 }
+
+int game_map_id(){
+    Room *room;
+    get_room(&room);
+
+    return room->game.map_id;
+
+}

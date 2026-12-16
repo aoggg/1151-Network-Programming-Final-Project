@@ -110,4 +110,6 @@ int room_all_ready(void);
 int player_unready(int connfd);
 
 int unselect_character(int connfd);
+
+int game_map_id();
 #endif
