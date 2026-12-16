@@ -366,7 +366,7 @@ static int get_free_child_slot(){
 static int create_child(pid_t *pid, ChildInfo *info, int connfd, Network *net, int slot){
     int idx = get_free_child_slot();
     if(idx == -1) return -1;
-    if(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, socket_pair[idx]) < 0){
+    if(socketpair(AF_UNIX, SOCK_DGRAM, 0, socket_pair[idx]) < 0){
         socket_pair[idx][0] = socket_pair[idx][1] = -1;
         return -1;
     }
