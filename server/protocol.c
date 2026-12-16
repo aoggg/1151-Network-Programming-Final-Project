@@ -59,6 +59,48 @@ ProtocolParseResult protocol_parse(char *message, size_t length,
         command->type = PROTOCOL_COMMAND_ROOM_JOIN;
         return PROTOCOL_PARSE_OK;
     }
+    if (strcmp(name, "ROOM_CREATE_SERVER") == 0 || strcmp(name, "ROOM_JOIN_SERVER") == 0) {
+        if (argument == NULL || extra == NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->room_id);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        result = parse_int(extra, &command->slot);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = (strcmp(name, "ROOM_CREATE_SERVER") == 0) ?
+                        PROTOCOL_COMMAND_ROOM_CREATE : PROTOCOL_COMMAND_ROOM_JOIN;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "ROOM_CREATE_ACK") == 0 || strcmp(name, "ROOM_JOIN_ACK") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->slot);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = (strcmp(name, "ROOM_CREATE_ACK") == 0) ?
+                        PROTOCOL_COMMAND_ROOM_CREATE_ACK : PROTOCOL_COMMAND_ROOM_JOIN_ACK;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "ROOM_LEAVE_SERVER") == 0 || strcmp(name, "ROOM_LEAVE_ACK") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->slot);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = (strcmp(name, "ROOM_LEAVE_SERVER") == 0) ?
+                        PROTOCOL_COMMAND_ROOM_LEAVE : PROTOCOL_COMMAND_ROOM_LEAVE_ACK;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "ROOM_ID") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->room_id);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = PROTOCOL_COMMAND_SERVER_ROOM_ID;
+        return PROTOCOL_PARSE_OK;
+    }
     if (strcmp(name, "ROOM_LEAVE") == 0) {
         if (argument != NULL)
             return PROTOCOL_PARSE_ARGUMENT_COUNT;
@@ -110,7 +152,40 @@ ProtocolParseResult protocol_parse(char *message, size_t length,
         command->type = PROTOCOL_COMMAND_RETURN;
         return PROTOCOL_PARSE_OK;
     }
+
+    if (strcmp(name, "UNREADY") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_UNREADY;
+        return PROTOCOL_PARSE_OK;
+    }
+
+    if (strcmp(name, "UNSELECT") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_UNSELECT;
+        return PROTOCOL_PARSE_OK;
+    }
+    if (strcmp(name, "ROOM_CREATE_FAIL") == 0 || strcmp(name, "ROOM_JOIN_FAIL") == 0) {
+        if (argument == NULL || extra != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        result = parse_int(argument, &command->slot);
+        if (result != PROTOCOL_PARSE_OK)
+            return result;
+        command->type = (strcmp(name, "ROOM_CREATE_FAIL") == 0) ?
+                        PROTOCOL_COMMAND_ROOM_CREATE_FAIL : PROTOCOL_COMMAND_ROOM_JOIN_FAIL;
+        return PROTOCOL_PARSE_OK;
+    }
+
+    if (strcmp(name, "CLIENT_DISCONNECT") == 0) {
+        if (argument != NULL)
+            return PROTOCOL_PARSE_ARGUMENT_COUNT;
+        command->type = PROTOCOL_COMMAND_CLIENT_DISCONNECT;
+        return PROTOCOL_PARSE_OK;
+    }
     return PROTOCOL_PARSE_UNKNOWN_COMMAND;
+    
+    
 }
 
 const char *protocol_parse_result_name(ProtocolParseResult result)
@@ -242,6 +317,7 @@ int protocol_format_player_ready(char *output, size_t capacity,
                        member_id, ready);
     return finish_format(written, capacity);
 }
+
 
 int protocol_format_player_selected(char *output, size_t capacity,
                                     int member_id,
@@ -564,5 +640,104 @@ int protocol_format_portal_put(char *output, size_t capacity, int posx, int posy
     if(output == NULL || capacity == 0 || posx < 0 || posx >= mapLength || posy < 0 || posy >= mapLength)
         return -1;
     written = snprintf(output, capacity, "PORTAL_PUT_AT %d %d\n", posx, posy);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_join_for_server(char *output, size_t capacity, int roomid, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || roomid < 0 || roomid >= Max_room)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_JOIN_SERVER %d %d\n", roomid, slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_create_for_server(char *output, size_t capacity, int roomid, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0 || roomid < 0 || roomid >= Max_room)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_CREATE_SERVER %d %d\n", roomid, slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_join_ack_for_server(char *output, size_t capacity, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_JOIN_ACK %d\n", slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_create_ack_for_server(char *output, size_t capacity, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_CREATE_ACK %d\n", slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_leave_for_server(char *output, size_t capacity, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_LEAVE_SERVER %d\n", slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_leave_ack_for_server(char *output, size_t capacity, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_LEAVE_ACK %d\n", slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_leave_fail_for_server(char *output, size_t capacity)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_LEAVE_FAIL\n");
+    return finish_format(written, capacity);
+}
+int protocol_format_room_create_fail_for_server(char *output, size_t capacity, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_CREATE_FAIL %d\n", slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_room_join_fail_for_server(char *output, size_t capacity, int slot)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "ROOM_JOIN_FAIL %d\n", slot);
+    return finish_format(written, capacity);
+}
+
+int protocol_format_client_disconnect_for_server(char *output, size_t capacity)
+{
+    int written;
+
+    if(output == NULL || capacity == 0)
+        return -1;
+    written = snprintf(output, capacity, "CLIENT_DISCONNECT\n");
     return finish_format(written, capacity);
 }

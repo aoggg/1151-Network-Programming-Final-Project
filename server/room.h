@@ -39,7 +39,9 @@ typedef enum {
     ROOM_ERROR_ALLOCATION = -13,
     ROOM_ERROR_ALREADY_READY = -14,
     ROOM_ERROR_NOT_RETURN = -15,
-    ROOM_ERROR_ALREADY_RETURN = -16
+    ROOM_ERROR_ALREADY_RETURN = -16,
+    ROOM_ERROR_ALREADY_UNREADY = -17,
+    ROOM_ERROR_ALREADY_UNLOCKED = -18
 } RoomResult;
 
 typedef enum {
@@ -59,49 +61,53 @@ typedef struct{
     Game game;
 }Room;
 
-int room_init(int connfd);
+int room_init(int connfd, int roomid);
 
-int room_join(int roomid, int connfd);
+int room_join(int connfd);
 
-int room_leave(int roomid, int connfd);
+int room_leave(int connfd);
 
-int room_change_state(int roomid);
+int room_change_state(void);
 
-void room_close(int roomid);
+void room_close(void);
 
-int room_get_clients(int roomid, int *output_fds);
+int room_get_clients(int *output_fds);
 
-int room_get_member_id(int roomid, int connfd);
+int room_get_member_id(int connfd);
 
-int room_get_return_member_id(int roomid, int connfd);
+int room_get_return_member_id(int connfd);
 
-int room_get_player_ready(int roomid, int connfd);
+int room_get_player_ready(int connfd);
 
-int room_get_state(int roomid);
+int room_get_state(void);
 
-int room_timeout(int roomid, GameTimeoutResult *res);
+int room_timeout(GameTimeoutResult *res);
 
-int player_ready(int roomid, int connfd);
+int player_ready(int connfd);
 
-int select_character(int roomid, int connfd, int ch_id);
+int select_character(int connfd, int ch_id);
 
-int random_charactor(int roomid, int connfd);
+int random_charactor(int connfd);
 
-int game_movement(int roomid, int connfd, char *command, int args, MoveResult *res);
+int game_movement(int connfd, char *command, int args, MoveResult *res);
 
-int game_init_position(int roomid, int player_id, int *x, int *y);
+int game_init_position(int player_id, int *x, int *y);
 
-int game_end_check(int roomid, int *rank_arr);
+int game_end_check(int *rank_arr);
 
-void room_disconnect(int roomid, int connfd);
+void room_disconnect(int connfd);
 
-int room_rollback_state(int roomid);
+int room_rollback_state(void);
 
-int player_return(int roomid, int connfd);
+int player_return(int connfd);
 
-int kick_player(int roomid, int connfd);
+int kick_player(int connfd);
 
-int room_return_end(int roomid);
+int room_return_end(void);
 
-int room_all_ready(int roomid);
+int room_all_ready(void);
+
+int player_unready(int connfd);
+
+int unselect_character(int connfd);
 #endif

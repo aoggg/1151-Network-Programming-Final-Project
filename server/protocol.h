@@ -19,13 +19,23 @@ typedef enum {
     PROTOCOL_COMMAND_ROOM_CREATE,
     PROTOCOL_COMMAND_ROOM_JOIN,
     PROTOCOL_COMMAND_ROOM_LEAVE,
+    PROTOCOL_COMMAND_ROOM_CREATE_ACK,
+    PROTOCOL_COMMAND_ROOM_JOIN_ACK,
+    PROTOCOL_COMMAND_ROOM_LEAVE_ACK,
+    PROTOCOL_COMMAND_ROOM_CREATE_FAIL,
+    PROTOCOL_COMMAND_ROOM_JOIN_FAIL,
+    PROTOCOL_COMMAND_ROOM_LEAVE_FAIL,
     PROTOCOL_COMMAND_READY,
     PROTOCOL_COMMAND_SELECT, 
     PROTOCOL_COMMAND_DEAD,
     PROTOCOL_COMMAND_MOVE,
     PROTOCOL_COMMAND_PUT_BOMB, 
     PROTOCOL_COMMAND_SKILL,
-    PROTOCOL_COMMAND_RETURN
+    PROTOCOL_COMMAND_RETURN,
+    PROTOCOL_COMMAND_UNREADY,
+    PROTOCOL_COMMAND_UNSELECT, 
+    PROTOCOL_COMMAND_SERVER_ROOM_ID,
+    PROTOCOL_COMMAND_CLIENT_DISCONNECT 
 } ProtocolCommandType;
 
 typedef enum {
@@ -42,6 +52,8 @@ typedef struct {
     int room_id;
     int character_id;
     int direction;
+    int fd;
+    int slot;
 } ProtocolCommand;
 
 ProtocolParseResult protocol_parse(char *message, size_t length,
@@ -94,5 +106,14 @@ int protocol_format_skill_cd_end(char *output, size_t capacity);
 int protocol_format_skill_affected(char *output, size_t capacity, SkillType type);
 int protocol_format_skill_affected_end(char *output, size_t capacity, SkillType type);
 int protocol_format_portal_put(char *output, size_t capacity, int posx, int posy);
-
+int protocol_format_room_join_for_server(char *output, size_t capacity, int roomid, int slot);
+int protocol_format_room_create_for_server(char *output, size_t capacity, int roomid, int slot);
+int protocol_format_room_create_ack_for_server(char *output, size_t capacity, int slot);
+int protocol_format_room_join_ack_for_server(char *output, size_t capacity, int slot);
+int protocol_format_room_leave_for_server(char *output, size_t capacity, int slot);
+int protocol_format_room_leave_ack_for_server(char *output, size_t capacity, int slot);
+int protocol_format_room_leave_fail_for_server(char *output, size_t capacity);
+int protocol_format_room_create_fail_for_server(char *output, size_t capacity, int slot);
+int protocol_format_room_join_fail_for_server(char *output, size_t capacity, int slot);
+int protocol_format_client_disconnect_for_server(char *output, size_t capacity);
 #endif

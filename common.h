@@ -5,7 +5,7 @@
 #include <time.h>
 
 // room 
-#define Max_room 1
+#define Max_room 100
 #define ROOM_MAX_PLAYERS 4
 #define ROOM_CHARACTER_COUNT 4 // 總共多少角色可選
 

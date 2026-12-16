@@ -135,13 +135,60 @@ ERROR READY ROOM_ERROR\n
 |---|---|
 | ROOM_ERROR | 目前包含「回房期內尚未 RETURN」的情況（尚未給專用錯誤碼）。 |
 
+#### 取消準備
+
+~~~text
+UNREADY\n
+~~~
+
+不帶參數，取消自己的 Ready。只在等待狀態（Wait_For_Join）合法；因為最後一位 READY 時房間會立刻進入選角，所以不會發生「全員 Ready 後有人取消」的情況。
+
+成功：
+
+~~~text
+OK UNREADY\n
+~~~
+
+成功後，房內所有 Client 都會收到：
+
+~~~text
+PLAYER_READY <member_id> 0\n
+~~~
+
+回房期內與 PLAYER_READY ... 1 相同，只送給已回房的成員。之後加入房間的人不會收到這位成員的 Ready 狀態。
+
+可能的錯誤：
+
+~~~text
+ERROR UNREADY NOT_IN_ROOM\n
+ERROR UNREADY ALREADY_UNREADY\n
+ERROR UNREADY INVALID_ROOM_STATE\n
+ERROR UNREADY ROOM_ERROR\n
+~~~
+
+| 錯誤碼 | 情況 |
+|---|---|
+| ALREADY_UNREADY | 目前本來就不是 Ready。 |
+| INVALID_ROOM_STATE | 房間不在等待狀態（例如已進入選角）。 |
+| ROOM_ERROR | 回房期內尚未 RETURN。 |
+
+範例：
+
+~~~text
+member 0 → READY
+所有人   ← PLAYER_READY 0 1
+member 0 → UNREADY
+member 0 ← OK UNREADY
+所有人   ← PLAYER_READY 0 0
+~~~
+
 ### 2.5 選擇並鎖定角色
 
 ~~~text
 SELECT <character_id>\n
 ~~~
 
-目前合法 character_id 為 0 到 3，且同房角色不能重複。SELECT 成功後會立即鎖定。
+目前合法 character_id 為 0 到 3，且同房角色不能重複。SELECT 成功後會立即鎖定；想換角色時先送 UNSELECT 取消，再重新 SELECT。
 
 每個角色對應一個技能（詳見 2.9）：
 
@@ -173,6 +220,58 @@ ERROR SELECT INVALID_CHARACTER_ID\n
 ERROR SELECT CHARACTER_UNAVAILABLE\n
 ERROR SELECT ALREADY_LOCKED\n
 ERROR SELECT ROOM_ERROR\n
+~~~
+
+| 錯誤碼 | 情況 |
+|---|---|
+| CHARACTER_UNAVAILABLE | 該角色已被其他成員選走（取消選角的角色會被釋放，可以再選）。 |
+| ALREADY_LOCKED | 自己已經選好角色；要換角色請先 UNSELECT。 |
+
+#### 取消選角
+
+~~~text
+UNSELECT\n
+~~~
+
+不帶參數，取消自己已鎖定的角色。只在選角狀態（Select_Character）合法；全員選好後房間會立刻進入 Select_Character_Countdown，此時不能再取消。
+
+取消後角色會被釋放，其他成員可以選這個角色，自己也可以再選任何未被占用的角色。全員選好角色前不會進入倒數。取消後到選角時間結束都沒有再選的人，會和其他未選角的人一樣由 Server 自動分配。
+
+成功：
+
+~~~text
+OK UNSELECT\n
+~~~
+
+成功後，房內所有 Client 都會收到（character_id 是剛剛取消的角色）：
+
+~~~text
+PLAYER_SELECTED <member_id> <character_id> 0\n
+~~~
+
+可能的錯誤：
+
+~~~text
+ERROR UNSELECT NOT_IN_ROOM\n
+ERROR UNSELECT ALREADY_UNLOCKED\n
+ERROR UNSELECT INVALID_ROOM_STATE\n
+~~~
+
+| 錯誤碼 | 情況 |
+|---|---|
+| ALREADY_UNLOCKED | 還沒有選角色，或已經取消過。 |
+| INVALID_ROOM_STATE | 房間不在選角狀態（包含全員選好後的 Select_Character_Countdown）。 |
+
+範例：
+
+~~~text
+member 0 → SELECT 2
+所有人   ← PLAYER_SELECTED 0 2 1
+member 0 → UNSELECT
+member 0 ← OK UNSELECT
+所有人   ← PLAYER_SELECTED 0 2 0
+member 1 → SELECT 2
+所有人   ← PLAYER_SELECTED 1 2 1
 ~~~
 
 ### 2.6 移動
@@ -236,10 +335,10 @@ PUT_BOMB\n
 操作被 Server 接受時：
 
 ~~~text
-OK PUT_BOMB\n
+OK PUT_BOMB <bomb_id>\n
 ~~~
 
-接著房內所有 Client（包含放置者）都會收到 BOMB ... PUT_AT（見 3.9）。
+bomb_id 與接著廣播的 BOMB <bomb_id> PUT_AT 相同。接著房內所有 Client（包含放置者）都會收到 BOMB ... PUT_AT（見 3.9）。
 
 可能的錯誤：
 
@@ -402,7 +501,9 @@ PLAYER_READY <member_id> <ready>\n
 PLAYER_SELECTED <member_id> <character_id> <locked>\n
 ~~~
 
-目前 SELECT 成功或選角逾時自動分配後，locked 為 1。
+SELECT 成功或選角逾時自動分配後，locked 為 1：該成員使用這個角色。
+
+UNSELECT 成功後，locked 為 0：該成員放棄這個角色，Client 應把該角色標示為可選、把該成員標示為未選角。
 
 ### 3.5 房間階段改變
 
@@ -547,7 +648,7 @@ BOMB <bomb_id> PUT_AT <x> <y>\n
 範例：member 0 在 (0,0) 放下第一顆炸彈：
 
 ~~~text
-OK PUT_BOMB\n
+OK PUT_BOMB 0\n
 BOMB 0 PUT_AT 0 0\n
 ~~~
 
@@ -632,12 +733,10 @@ bomb 1 本身 (2,0) 與範圍內的 (1,0)、(0,0) 都已經在 bomb 0 那組送�
 
 ~~~text
 STATE_CHANGE_TO 5\n
-PLAYER <member_id> WIN\n                    ← 只有一位第 1 名時
-DRAW <n> PLAYER <member_id> ... <member_id>\n  ← n 位並列第 1 名時（n = 2 到 4），member_id 由小到大
 RANKING PLAYER 0 RANK <r0> PLAYER 1 RANK <r1> PLAYER 2 RANK <r2> PLAYER 3 RANK <r3>\n
 ~~~
 
-WIN 與 DRAW 只會出現其中一則。約 3 秒後：
+Server 不另外送勝利或平手訊息，Client 以 RANKING 判斷：只有一位名次為 1 時，他獲勝；兩位以上名次為 1 時，這些人平手。約 3 秒後：
 
 ~~~text
 STATE_CHANGE_TO 0\n
@@ -650,7 +749,7 @@ STATE_CHANGE_TO 0\n
 - 名次採「並列後跳號」：例如兩人並列第 1，下一位是第 3 名。
 - RANKING 一律列出 member 0 到 3；該位置沒有玩家時名次為 0。
 - 遊戲中斷線的玩家（不論斷線前是否已死亡）名次為 0，不列入排名，見 3.12。
-- 全員在同一輪死亡時，所有人並列第 1，送 DRAW。
+- 全員在同一輪死亡時，所有人並列第 1（平手）。
 
 結束後：
 
@@ -658,7 +757,7 @@ STATE_CHANGE_TO 0\n
 - 場上尚未爆炸的炸彈不會再爆炸，也不會再送爆炸訊息。
 - 約 3 秒後 STATE_CHANGE_TO 0，開始 10 秒回房期，回房流程見 2.8。
 
-範例一：兩人局，member 0 被自己的炸彈炸死：
+範例一：兩人局，member 0 被自己的炸彈炸死（member 1 名次 1，獲勝）：
 
 ~~~text
 BOMB 0 EXPLODES\n
@@ -670,17 +769,15 @@ EXPLODES_AT 2 0\n
 PLAYER 0 DIE\n
 BOMB 0 EXPLODES_END\n
 STATE_CHANGE_TO 5\n
-PLAYER 1 WIN\n
 RANKING PLAYER 0 RANK 2 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
 STATE_CHANGE_TO 0\n         ← 約 3 秒後
 ~~~
 
-範例二：兩人在同一輪死亡（同一顆炸彈，或連鎖的不同炸彈）：
+範例二：兩人在同一輪死亡（同一顆炸彈，或連鎖的不同炸彈），兩人都是名次 1，平手：
 
 ~~~text
 ……該輪所有爆炸訊息……
 STATE_CHANGE_TO 5\n
-DRAW 2 PLAYER 0 1\n
 RANKING PLAYER 0 RANK 1 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
 ~~~
 
@@ -688,7 +785,6 @@ RANKING PLAYER 0 RANK 1 PLAYER 1 RANK 1 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
 
 ~~~text
 STATE_CHANGE_TO 5\n
-PLAYER 2 WIN\n
 RANKING PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 ~~~
 
@@ -717,7 +813,6 @@ RANKING PLAYER 0 RANK 3 PLAYER 1 RANK 2 PLAYER 2 RANK 1 PLAYER 3 RANK 0\n
 ~~~text
 ROOM_MEMBERS 0 1 0\n
 STATE_CHANGE_TO 5\n
-PLAYER 0 WIN\n
 RANKING PLAYER 0 RANK 1 PLAYER 1 RANK 0 PLAYER 2 RANK 0 PLAYER 3 RANK 0\n
 STATE_CHANGE_TO 0\n         ← 約 3 秒後
 ~~~
@@ -847,13 +942,15 @@ ERROR COMMAND <parse_error>\n
 - 爆炸火焰格 = 該組所有 EXPLODES_AT + WALL_BREAK_AT，不需要 Client 自己計算範圍（同一輪重複的格子只會出現在第一組）；牆與玩家狀態以 WALL_BREAK_AT、PLAYER DIE 為準。
 - 一組爆炸訊息從 BOMB ... EXPLODES 開始，到 BOMB ... EXPLODES_END 結束，可以用 EXPLODES_END 判斷這顆炸彈的資料已經收齊。
 - 收到 PLAYER DIE 後，該玩家不能再操作。
-- 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 WIN 或 DRAW 以及一則 RANKING 來顯示結果；以 RANKING 為準，名次 0 的 member 不顯示。
+- 收到 STATE_CHANGE_TO 5 後停止送 MOVE、PUT_BOMB，接著讀取一則 RANKING 來顯示結果：名次 1 只有一人為獲勝、多人為平手；名次 0 的 member 不顯示。
 - 遊戲結束後收到的 STATE_CHANGE_TO 0 代表回房期開始，畫面留在結算，不要切回房間。按「回房」送 RETURN，收到 OK RETURN 才切到房間畫面；回房後才能 READY。
 - 收到 KICK 後畫面可以不動，「回房」改送 ROOM_JOIN <原本的 room_id>，收到 OK ROOM_JOIN 才切到房間畫面（member id 以回覆為準）。
 - RETURN_MEMBERS 只用來顯示誰已經回房，成員名單仍以 ROOM_MEMBERS 為準。
 - 收到 STATE_CHANGE_TO 0 時，把所有成員的 Ready、角色與鎖定狀態清空（Server 不會逐一廣播 PLAYER_READY ... 0）。
 - 遊戲中收到 ROOM_MEMBERS 時，移除名單中消失的 member 的角色（斷線不會送 PLAYER DIE）。
 - 連線後若收到 SERVER_FULL，表示伺服器已滿，連線會被關閉。
+- PLAYER_READY 的第二個值可能是 1（READY）或 0（UNREADY），依值更新該成員的 Ready 狀態。
+- PLAYER_SELECTED 的 locked 為 0 時代表該成員取消了這個角色，角色重新變成可選。
 - MOVE_TO 不一定是相鄰格（傳送、隱形結束時的位置調整），收到時直接把角色放到新座標。
 - 隱形的玩家仍會收到並廣播 MOVE_TO；收到 PLAYER_SKILL_USE ... INVISIBLE 到 PLAYER_SKILL_END ... INVISIBLE 之間，由 Client 自行決定如何隱藏該角色。
 - 收到 SKILL_AFFECTED CHANGE_DIRECTION 後照常送 MOVE，實際方向由 Server 決定，以 MOVE_TO 為準。
