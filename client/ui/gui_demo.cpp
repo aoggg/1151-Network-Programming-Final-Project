@@ -27,7 +27,7 @@ struct OfflineHost {
             player.can_spectate = 1;
         }
         snapshot.players[0].character_id = game ? 0 : -1;
-        snapshot.players[1].character_id = 1; snapshot.players[1].ready = 1;
+        snapshot.players[1].character_id = 1;
         if (memoryMap) {
             snapshot.map_valid = 1;
             snapshot.map[5][4] = weakwall; snapshot.map[7][4] = wall;
@@ -86,6 +86,8 @@ struct OfflineHost {
         deadline = GetTime() + 10;
         snapshot.players[0].character_id = screen == GUI_GAME ? 0 : -1;
         if (screen != GUI_MENU) snapshot.room_id = 1234;
+        if (screen == GUI_LOBBY && snapshot.local_slot >= 0)
+            snapshot.players[snapshot.local_slot].ready = 0;
         RefreshPermissions(); dirty = true;
     }
     static int Next(void* context, GuiSnapshot* out) {
@@ -119,7 +121,13 @@ struct OfflineHost {
             case GUI_INTENT_JOIN_ROOM:
                 h.ChangeScreen(GUI_LOBBY); s.room_id = intent->room_id; break;
             case GUI_INTENT_LEAVE_ROOM: h.ChangeScreen(GUI_MENU); break;
-            case GUI_INTENT_READY: h.ChangeScreen(GUI_SELECTION); break;
+            case GUI_INTENT_READY:
+            case GUI_INTENT_UNREADY:
+                if (s.allowed.ready && s.local_slot >= 0 && s.players[s.local_slot].present) {
+                    s.players[s.local_slot].ready = intent->type == GUI_INTENT_READY;
+                    h.dirty = true;
+                }
+                break;
             case GUI_INTENT_BACK_TO_ROOM: {
                 const int room=s.room_id;
                 h.ChangeScreen(GUI_LOBBY); s.room_id=room;

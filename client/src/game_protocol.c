@@ -9,8 +9,22 @@ void handle_player_event(const char *msg, ClientState *client) {
     if (sscanf(msg, "PLAYER %d MOVE_TO %d %d", &player_id, 
         &x, &y) == 3) {
         if (!valid_id(player_id, client)) return;
-        if (!valid_player_address(x, y, client))
-            return;
+        int bomb_or_road = valid_player_address(x, y, client);
+        
+        if (!bomb_or_road) return;
+        if (bomb_or_road == bomb) {
+            if (client->visible_player & (1 << player_id)) {
+                output_error("bomb");
+            }
+        }
+
+        if (player_id == client->player_id && client->teleport_waiting &&
+            x == client->teleport_to.x && y == client->teleport_to.y) {
+            client->teleport_from = client->players[player_id].pos;
+            client->teleport_waiting = 0;
+            client->teleport_finished = 1;
+        }
+
         if (client->players[player_id].state == not_exist)
             client->players[player_id].state = normal;
         client->players[player_id].pos.x = x;
@@ -95,14 +109,20 @@ void handle_bomb_event(const char *msg, ClientState *client) {
                 return;
             }
             client->effect_count = 0;
+            client->effect_cursor = 0;
             client->exploding_bomb_id = bomb_id;
             x = client->bomb[bomb_id].x;
             y = client->bomb[bomb_id].y;
+            client->explosion_origin = (XY){x, y};
             client->bomb[bomb_id] = (XY){
                 .x = -1,
                 .y = -1
             };
             client->map[x][y] = road;
+            if (client->mybomb[bomb_id]) {
+                client->mybomb[bomb_id] = 0;
+                client->bombcnt--;
+            }
         }
         else if (strcmp(event, "EXPLODES_END") == 0) {
             if (bomb_id < 0 || bomb_id >= maxbomb) {

@@ -3,6 +3,7 @@
 #include "protocol.h"
 #include "output.h"
 #include "game_protocol.h"
+#include "skill_protocol.h"
 
 void handle_ok(const char *msg, ClientState *client) {
     char type[32];
@@ -49,7 +50,21 @@ void handle_ok(const char *msg, ClientState *client) {
 
     else if (strcmp(type, "MOVE") == 0) return;
 
-    else if (strcmp(type, "PUT_BOMB") == 0) return;
+    else if (strcmp(type, "PUT_BOMB") == 0) {
+        int bomb_id;
+        if (sscanf(msg, "OK PUT_BOMB %d", &bomb_id) != 1) {
+            output_error("PUT_BOMB: wrong message format");
+            return;
+        }
+        if (!valid_bomb(bomb_id, client)) return;
+        if (client->mybomb[bomb_id]) {
+            output_error("put two bombs with same id");
+            return;
+        }
+        client->mybomb[bomb_id] = 1;
+        client->bombcnt++;
+        return;
+    }
 
     else if (strcmp(type, "RETURN") == 0) {
         int room_id = client->room_id;
@@ -59,9 +74,27 @@ void handle_ok(const char *msg, ClientState *client) {
         client->player_id = player_id;
     }
 
+    else if (strcmp(type, "SKILL") == 0) {
+        int player_id = client->player_id;
+        int character = client->character_id[player_id];
+
+        client->skill_available = 0;
+        client->skill_using = 1;
+        
+        if (character == invisible)
+            client->visible_player &= ~(1 << player_id);
+        
+        if (character == teleport && client->portal_put) {
+            client->teleport_waiting = 1;
+            client->teleport_to = client->portal;
+            client->skill_using = 0;
+            client->portal_put = 0;
+        }
+    }
+
 }
 
-void handle_error(const char *msg) {
+void handle_error(const char *msg, ClientState *client) {
     char type[32], detail[32];
 
     if (sscanf(msg, "ERROR %31s %31s", type, detail) != 2) {
@@ -70,12 +103,21 @@ void handle_error(const char *msg) {
     }
     
     if (strcmp(type, "ROOM_JOIN") == 0) {
-        if (strcmp(detail, "ROOM_NOT_FOUND") == 0)
+        if (strcmp(detail, "ROOM_NOT_FOUND") == 0) {
+            client->menu_error = CLIENT_MENU_ROOM_NOT_FOUND;
+            ++client->menu_error_revision;
             output_error("ROOM: room not existed");
+        }
         else if (strcmp(detail, "ROOM_FULL") == 0)
             output_error("ROOM: room full");
         else
             output_error("ROOM: unknown error");
+    }
+
+    else if (strcmp(type, "ROOM_CREATE") == 0 && strcmp(detail, "NO_ROOM_SLOT") == 0) {
+        client->menu_error = CLIENT_MENU_ROOM_LIMIT;
+        ++client->menu_error_revision;
+        output_error("ROOM: room limit reached");
     }
 
     else if (strcmp(type, "READY") == 0) {
@@ -90,6 +132,13 @@ void handle_error(const char *msg) {
             output_error("CMD: sent wrong command");
         else
             output_error("CMD: unknown error");
+    }
+
+    else if (strcmp(type, "SKILL") == 0) {
+        if (strcmp(detail, "SKILL_NOT_ENABLE") == 0)
+            output_error("SKILL: portal cannot use");
+        else
+            output_error("SKILL: unknown error");
     }
 
     else
@@ -145,8 +194,6 @@ void handle_state_change(const char *msg, ClientState *client) {
         return;
     }
     
-    
-    
     if (state == Wait_For_Join &&
         (client->state == Select_Character ||
          client->state == Select_Character_Countdown)) {
@@ -156,11 +203,21 @@ void handle_state_change(const char *msg, ClientState *client) {
         }
     }
 
-    if (state == Game_Start_Countdown) {
-        if (init_map(client) < 0) {
-            exit(1);
+    if (state == Select_Character_Countdown) {
+        int player_id = client->player_id;
+        int character = client->character_id[player_id];
+        if (character == extra_life) {
+            client->extra_life = 1;
         }
     }
+
+    if (state == Game_Start_Countdown) {
+        client->map_id = 0;
+        client->map_valid = 0;
+    }
+
+    if (state == Select_Character && client->state != Select_Character)
+        ++client->round_revision;
 
     client->state = (State)state;
 }
@@ -173,6 +230,8 @@ void handle_player_selected(const char *msg, ClientState *client) {
             output_error("PLAYER_SELECTED: invalid format");
             return;
     }
+    
+
     
     if (character_id < 0 || character_id >= ROOM_CHARACTER_COUNT) {
         output_error("PLAYER_SELECTED: invalid character id");
@@ -276,7 +335,7 @@ void handle_server_message(const char *msg, ClientState *client) {
         handle_ok(msg, client);
     }
     else if (strcmp(type, "ERROR") == 0) {
-        handle_error(msg);
+        handle_error(msg, client);
     }
     else if (strcmp(type, "ROOM_MEMBERS") == 0) {
         handle_room_members(msg, client);
@@ -316,5 +375,49 @@ void handle_server_message(const char *msg, ClientState *client) {
 
     else if (strcmp(type, "RETURN_MEMBERS") == 0) {
         handle_return_member(msg + type_len, client);
+    }
+
+    else if (strcmp(type, "SKILL_END") == 0) {
+        handle_skill_end(client);
+    }
+
+    else if (strcmp(type, "SKILL_CD_END") == 0) {
+        handle_skill_cd_end(client);
+    }
+
+    else if (strcmp(type, "PLAYER_SKILL_USE") == 0) {
+        handle_player_skill_use(msg, client);
+    }
+    
+    else if (strcmp(type, "PLAYER_SKILL_END") == 0) {
+        handle_player_skill_end(msg, client);
+    }
+    
+    else if (strcmp(type, "SKILL_AFFECTED") == 0) {
+        handle_skill_affected(msg, client);
+    }
+
+    else if (strcmp(type, "SKILL_AFFECTED_END") == 0) {
+        handle_skill_affected_end(msg, client);
+    }
+
+    else if (strcmp(type, "PASSIVE_SKILL_USE") == 0) {
+        handle_passive_skill_use(client);
+    }
+
+    else if (strcmp(type, "MAP") == 0) {
+        int map_id;
+        char extra;
+        if (sscanf(msg, "MAP %d %c", &map_id, &extra) != 1) {
+            output_error("MAP: invalid format");
+            return;
+        }
+        client->map_id = map_id;
+        if (init_map(client) < 0) {
+            exit(1);
+        }
+    }
+    else if (strcmp(type, "PORTAL_PUT_AT") == 0) {
+        handle_portal_put_at(msg, client);
     }
 }

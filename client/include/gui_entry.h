@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define GUI_ABI_VERSION 6
+#define GUI_ABI_VERSION 11
 #define GUI_NAME_CAPACITY 64
 #define GUI_STATUS_CAPACITY 256
 #define GUI_MAX_EFFECT_EVENTS 64
@@ -46,18 +46,16 @@ typedef enum {
     GUI_SKILL_PASSIVE = 5, GUI_SKILL_UNAVAILABLE = 6
 } GuiSkillStatus;
 typedef struct {
-    int bomb_count_known;
-    int bomb_available, bomb_capacity; /* available simultaneous placements, NOT lifetime uses.
-                                        C supplies capacity (currently maxbomb4player) and free slots;
-                                        GUI must not count all world bombs to infer this. */
     int skill_status; /* GuiSkillStatus; zero initialization means UNKNOWN, not READY */
     int skill_usable; /* C's authoritative permission; PORTAL_SET may still be usable.
                         UNKNOWN / COOLDOWN / PASSIVE / UNAVAILABLE must use 0.
                         No Q request or action scheduling is implied by this field. */
-    int cooldown_known;
-    int cooldown_remaining_ms, cooldown_total_ms; /* nonnegative C-provided estimate at delivery */
-    int lives_known, remaining_lives; /* Honey: actual remaining lives; GUI does not infer from deaths */
 } GuiPlayerCombatSnapshot;
+
+typedef struct {
+    int bomb_count_known; /* 0 = unknown; 1 allows bomb_available to be zero */
+    int bomb_available, bomb_capacity; /* local player's free slots and simultaneous placement limit */
+} GuiLocalHudSnapshot;
 
 typedef struct {
     int present, ready, character_id; /* character_id: -1 or 0..3 */
@@ -67,12 +65,19 @@ typedef struct {
     int snap_position;              /* this update is a teleport/resync */
     int can_spectate;               /* host controls observable targets */
     int is_invisible;               /* C supplies active invisibility, not merely character type.
-                                      GUI hides remote player and minimap marker; self stays visible.
-                                      C must not expose hidden players as spectator targets. */
+                                      GUI shows an invisible player at half opacity only to self or
+                                      an authorized spectator currently following Coral. */
     GuiPlayerCombatSnapshot combat;
+    int chaos_affected; /* C-provided direction-confusion state; GUI never remaps keys */
 } GuiPlayerSnapshot;
 
 typedef struct { int active, x, y; } GuiBombSnapshot;
+typedef struct {
+    int active, owner_slot, x, y;
+    /* Full persistent state of the one portal this client is allowed to see
+       (currently only the owner's PORTAL_PUT_AT). active=0 removes it.
+       Do not reconstruct remote portals from moves. */
+} GuiPortalSnapshot;
 
 typedef struct {
     int player_id;     /* original room slot, 0..ROOM_MAX_PLAYERS-1 */
@@ -100,15 +105,17 @@ typedef struct {
 typedef enum {
     GUI_EFFECT_CRATE_BREAK = 1,
     GUI_EFFECT_EXPLOSION_TILE = 2,
-    GUI_EFFECT_COLLISION_SPARK = 3
+    GUI_EFFECT_COLLISION_SPARK = 3,
+    GUI_EFFECT_TELEPORT_DEPART = 4,
+    GUI_EFFECT_TELEPORT_ARRIVE = 5,
+    GUI_EFFECT_PASSIVE_TRIGGER = 6 /* ingress prepared; no passive world artwork yet */
 } GuiEffectType;
 typedef struct {
     uint64_t explosion_id; /* 0 = legacy unknown geometry. Otherwise positive, unique within stage_id;
                              NOT just bomb_id, which can be reused. source_slot remains a PLAYER ID. */
     int origin_x, origin_y; /* original bomb coordinate, captured BEFORE its removal */
-    uint32_t connections; /* bit (1u << up/down/left/right): arms of THIS explosion at this tile.
-                            Towards an adjacent cell reached by the SAME explosion, never nearby fire.
-                            A tip has one inward connection; straight has two; isolated center has 0. */
+    uint32_t connections; /* Optional same-explosion neighbours (1u << up/down/left/right).
+                            GUI uses origin and reported tiles to choose the flame shape. */
     int is_center; /* 1 exactly when event x/y equals origin; retain center sprite even if blocked */
     int complete; /* must be 1 for nonzero explosion_id: C has resolved the full group/geometry.
                     Buffer until EXPLODES_END before publishing. Then split >64 tiles over ordered
@@ -124,9 +131,17 @@ typedef struct {
     int source_slot, target_slot; /* optional player slots; -1 if unknown/not applicable */
     int direction;    /* common.h direction, or GUI_NO_DIRECTION */
     GuiExplosionTile explosion; /* used only for EXPLOSION_TILE; zero for other effect types */
+    uint64_t skill_action_id; /* TELEPORT events: positive unique action ID within stage_id.
+                                DEPART/ARRIVE share this ID but use distinct event_ids.
+                                source_slot=actor; x/y=depart/arrive tile respectively.
+                                Publish only on confirmed authoritative teleport, NOT Q/OK SKILL.
+                                Unknown endpoint: omit that endpoint's event, never guess it.
+                                C filters invisible/unobservable actors/endpoints before delivery.
+                                PASSIVE_TRIGGER: x/y=effect tile, source_slot=beneficiary. */
 } GuiEffectEvent;
 typedef struct {
-    int create_room, join_room, leave_room, ready;
+    int create_room, join_room, leave_room;
+    int ready; /* Permission to change the local player's Lobby ready state in either direction. */
     int preview_character, confirm_character, cancel_character;
     uint32_t confirmable_characters; /* bit 0..3; host decides occupation/rules */
     int move, put_bomb;
@@ -161,6 +176,8 @@ typedef struct {
     GuiEffectEvent effects[GUI_MAX_EFFECT_EVENTS];
     GuiErrorPopup error;
     GuiResultsSnapshot results;
+    GuiPortalSnapshot portal;
+    GuiLocalHudSnapshot local_hud;
 } GuiSnapshot;
 
 typedef enum {
@@ -170,7 +187,9 @@ typedef enum {
     GUI_INTENT_MOVE_INPUT = 7, GUI_INTENT_PUT_BOMB = 8,
     GUI_INTENT_PREVIEW_CHARACTER = 9, GUI_INTENT_WINDOW_CLOSED = 10,
     GUI_INTENT_DISMISS_ERROR = 11,
-    GUI_INTENT_BACK_TO_ROOM = 12 /* C maps to existing RETURN; no GUI wire command */
+    GUI_INTENT_BACK_TO_ROOM = 12, /* C maps to existing RETURN; no GUI wire command */
+    GUI_INTENT_USE_SKILL = 13, /* one Q press; C validates phase/life/skill and sends the request */
+    GUI_INTENT_UNREADY = 14 /* C maps to the existing UNREADY request. */
 } GuiIntentType;
 typedef struct {
     int type; /* GuiIntentType */

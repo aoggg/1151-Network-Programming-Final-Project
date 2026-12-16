@@ -1,6 +1,6 @@
 # Server / Game Logic 進度彙整
 
-本文件記錄目前 Server 實際完成、已測試的功能與尚未完成範圍。Client 訊息格式請參考根目錄 PROTOCOL.md。
+本文件保留 Server 開發期間的功能與測試記錄。Client 訊息格式請參考根目錄 PROTOCOL.md。
 
 ## 1. 目前已驗證流程
 
@@ -152,14 +152,3 @@ test-network 會自行啟動 Server 並建立兩條 TCP 連線，驗證：
 - game_init() 與 map_init() 尚未完整向上傳遞開檔或初始化錯誤。
 - command_name() 尚未列出 MOVE，因此 Server 除錯輸出會顯示 UNKNOWN，但指令仍能正常執行。
 - 目前只支援一間房。
-
-## 9. 下一階段
-
-建議依序進行：
-
-1. 定義並實作 dizzy 截止時間與恢復。
-2. 決定推撞遇到第三位玩家、炸彈或地圖阻擋時的規則。
-3. 增加 GAME_START 初始化快照，讓 Client 取得地圖、角色與出生位置。
-4. 完成遊戲中斷線清理。
-5. 實作炸彈放置、爆炸、牆破壞與廣播。
-6. 實作死亡、勝負判定、Game End 與下一局 reset。

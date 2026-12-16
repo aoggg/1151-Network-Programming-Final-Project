@@ -49,9 +49,9 @@ cmake --build build --target gui_preview
 
 GUI 的玩家容量、角色數量和房間階段統一使用根目錄 `common.h` 的 `ROOM_MAX_PLAYERS`、`ROOM_CHARACTER_COUNT` 及 `State`，CMake 會提供相同標頭搜尋路徑給 C／C++。Lobby 與選角資料陣列、玩家界限檢查及人數文字皆依共用定義；地圖 Preview 也會驗證 `maps/arena.txt` 的長寬符合 `mapLength`。
 
-GUI 元件僅在 `Select_Character` 接受選角確認；`Select_Character_Countdown` 鎖定選角。未來由外部提供 `Game_Start_Countdown` 時切到地圖，`Game_Start` 才接受方向鍵／WASD，`Game_End` 保留最後地圖並停止移動輸入。
+GUI 元件僅在 `Select_Character` 接受選角確認；`Select_Character_Countdown` 鎖定選角。連線版依 C Client 提供的畫面狀態切換，進入 `Game_Start` 後可用方向鍵或 WASD 移動。
 
-目前 `gui_preview` 專門展示地圖，直接讀取 `maps/arena.txt`。`0` 畫地板、`1` 畫不可破壞牆 `wall.png`、`2` 畫箱子 `box.png`；不連線、不模擬碰撞或破壞。現有地圖為 20 × 20；主畫面使用 ×4、每格 64 × 64 世界像素，960 × 720 視窗內以左側 760 × 624 遊戲視野顯示附近區域，右側保留 HUD／小地圖。離線 Preview 僅放兩名玩家：CORAL `(3,4)`、HONEY `(15,6)`，以地圖相同的 4 倍比例顯示，完整保留 24 × 24 透明影格、腳底對齊地板。這兩個固定位置只在 `preview.cpp` 建立，不會注入連線 Client 的出生點或座標。
+目前 `gui_preview` 專門展示地圖，直接讀取 `maps/arena.txt`。`0` 畫地板、`1` 畫不可破壞牆 `wall.png`、`2` 畫箱子 `box.png`；不連線、不模擬碰撞或破壞。現有地圖為 20 × 20；主畫面使用 ×4、每格 64 × 64 世界像素，960 × 720 視窗內以左側 696 × 624 遊戲視野顯示附近區域，右側顯示 HUD 與小地圖。離線 Preview 僅放兩名玩家：CORAL `(3,4)`、HONEY `(15,6)`，以地圖相同的 4 倍比例顯示，完整保留 24 × 24 透明影格、腳底對齊地板。這兩個固定位置只在 `preview.cpp` 建立，不會注入連線 Client 的出生點或座標。
 
 地板使用 `client/assets/floorA.png` 為主，約 15% 穿插 `floorB.png`，以座標產生固定分布，不會每幀隨機變化，也不影響地圖格子種類。四種素材均為 16 × 16，使用 point filter 及整數倍縮放。
 
@@ -72,13 +72,12 @@ GUI 元件僅在 `Select_Character` 接受選角確認；`Select_Character_Count
 ### 跟隨鏡頭與小地圖
 
 - `Camera2D` 的 target 使用自己的 `GetRenderedPosition()`（格子小數座標）轉為世界像素；世界每格 64px，camera zoom=1，ClientState 中仍是 Server 的整數格子座標。地圖夠大時限制 camera target，邊緣不露出界外；地圖比視野小時置中。自己的位置尚未知時先看地圖中央。
-- 右側 144 × 144 小地圖根據與主畫面相同的 arena 資料繪製，等比例置中、整數像素色塊。只繪製自己的黃色標記與主視野細框，不顯示任何其他玩家位置。`M` 切換顯示；預留 HUD 不會因切換而改變鏡頭大小或移動操作。
+- 右側小地圖依與主畫面相同的地圖資料繪製，顯示可見的玩家、炸彈位置與主視野邊界。按 `M` 切換顯示。
 - 預覽預設以 P1 為自己，也可用 `./build/gui_preview --walk-demo --player 1` 查看 P2 的跟隨鏡頭；兩者都明確標示離線 Mock。`--player 0` 可切回 P1。
-- 外部提供的多筆位置更新須依順序轉為 GameView 快照，不會只留下最後一筆而丟掉轉彎。一般相鄰更新以 180ms 插值，快速連續更新會壓縮待播時間，保持格線路徑與位置連續；`GameViewPlayer::snapToPosition` 保留未來傳送／重新同步事件直接對齊位置的介面，目前未新增任何 Protocol。
+- 外部提供的多筆位置更新須依順序轉為 GameView 快照，不會只留下最後一筆而丟掉轉彎。一般相鄰更新以 180ms 插值，快速連續更新會壓縮待播時間，保持格線路徑與位置連續；`GameViewPlayer::snapToPosition` 用於傳送或重新同步時直接對齊位置。
 
-Server 的 `player_move`／`move` 目前驗證階段、玩家狀態、邊界、牆及碰撞，但沒有明確移動頻率限制。需和 Server 組員確認正式的玩家移動間隔、節流及時間戳／快照規則；Client 現有 150ms 輸入重送與 180ms 視覺動畫都不代表正式 Server 速度。
 
-測試目標 `gui_game_test` 包含 64px 倍率、180ms 中點與到達、鏡頭中央／四邊／小地圖置中、非正方形小地圖比例、M 與移動同按、快速更新及 GUI 對相同 Mock 快照的鏡頭／插值測試。這不是兩個實際 GUI 連線正式 Server 的完整驗收；出生點廣播、Server 地圖快照和地圖變化、隱形技能可見性仍待正式整合。
+測試目標 `gui_game_test` 包含 64px 倍率、180ms 中點與到達、鏡頭中央／四邊／小地圖置中、非正方形小地圖比例、M 與移動同按、快速更新及 GUI 對相同 Mock 快照的鏡頭／插值測試。
 
 ### 保留的選角元件
 
@@ -88,7 +87,7 @@ Server 的 `player_move`／`move` 目前驗證階段、玩家狀態、邊界、�
 - 點擊 `CONFIRM`：外部確認回覆更新狀態後，才顯示黃色切角外框及 YOU，移除 Preview 外框並鎖定卡片切換；按鈕改為磚紅色 `CANCEL`。取消成功回覆會清除自己的確認結果，恢復外框及預覽功能。
 - 標籤統一 54 × 24 並置中；同角色兩人並排，三／四人分兩列。進度依 occupied 玩家計算分母、確認人數與等待名單，沒有四人清單的重複顯示。全員確認只顯示等待 Server，GUI 不自行進入遊戲。
 - 每位玩家最多確認一個角色，每個角色最多一人。已占用角色仍可預覽技能，但 Confirm 會變暗且停用；其他玩家取消的狀態快照抵達後即可重新確認。正式 Server 仍須再次檢查占用及既有確認狀態。
-- 技能僅顯示名稱、說明和 ACTIVE / PRESS Q 或 PASSIVE，不實作技能效果、時間或冷卻。
+- 角色介紹顯示技能名稱、說明，以及主動或被動類型。
 
 ### 選角倒數
 
@@ -96,7 +95,7 @@ Server 的 `player_move`／`move` 目前驗證階段、玩家狀態、邊界、�
 
 卡片上方左側是操作提示，右側是倒數。剩餘 4 秒以上為 `#33434A`，3～1 秒為 `#C8A957`，0 秒為 `#B85E5B` 並顯示 `TIME'S UP`。到期後 Confirm／Cancel 停用，不會替未確認玩家選角色、清除確認結果或自行進入遊戲；未確認玩家仍可查看技能介紹。
 
-正式版的倒數預設未啟用，未取得 Server 時間時顯示 `TIME LEFT --:--`。網路線上格式未修改。未來 C 網路／協定層需取得選角階段識別／開始及結束事件、剩餘秒數（含計算時間基準）或 Server 統一截止時間，並處理傳輸延遲與時鐘差。以 Server 校準後的本地 `GetTime()` 截止時間呼叫 `SetCountdownDeadline()`，不要直接混用 Server 時鐘或 Unix timestamp。Server 應負責最終的逾時判定、請求成功／拒絕、未選玩家處理結果及階段切換；定期玩家快照不能重新開始倒數。
+連線版在收到選角階段時開始 10 秒顯示倒數。一般玩家快照不會重設倒數，逾時與階段切換由 Server 判定。
 
 ### 選角素材
 
@@ -108,17 +107,15 @@ Server 的 `player_move`／`move` 目前驗證階段、玩家狀態、邊界、�
 
 共用 `UiAssets` 載入三款 Fusion Pixel。10px 版用於 42px 主標題、Confirm／Cancel 及字形約 20px 的繁體中文說明；8px 版用於 24px 角色名、技能名、標籤與進度；12px 版用於 16px 輔助提示。raylib 以 ascent 到 descent 的行高載入，三款 atlas 的原始行高分別為 14／12／16px，繪製採整數倍縮放。繁體中文、間隔點及等待名單逗號皆明確載入；全部使用 point filter，測量與繪製採一致 spacing 並對齊整數座標。
 
-### 選角狀態與未來串接
+### 選角狀態
 
 `client/ui/include/character_selection.hpp` 定義四個固定玩家座位、自己座位及各自的可選 confirmed 角色。每位玩家以單一 optional 角色記錄確認結果；`CanConfirm()` 依最新快照檢查角色占用，Mock 回覆另行驗證每個角色最多一人。
 
-`CharacterSelection` 的本地 Preview 和外部 `CharacterSelectionState` 分開。`Update()` 回傳 `ConfirmRequested`（含角色）或 `CancelRequested` 意圖；確認結果只由 `SetState()` 更新。外部快照若已確認自己，會同步技能預覽並鎖定其他卡片。`selectionOpen=false` 可在 Server 結束選角時停止互動。地圖 Preview 不包含選角 Mock；`gui_client` 目前只使用離線畫面資料，正式狀態待你完成 C 介面後再接。
+`CharacterSelection` 的本地 Preview 和外部 `CharacterSelectionState` 分開。`Update()` 回傳 `ConfirmRequested`（含角色）或 `CancelRequested` 意圖；確認結果只由 `SetState()` 更新。外部快照若已確認自己，會同步技能預覽並鎖定其他卡片。`selectionOpen=false` 可在 Server 結束選角時停止互動。地圖 Preview 不包含選角 Mock；`gui_client` 目前只使用離線畫面資料。
 
-正式串接由外層明確對應 Server 角色 ID，再處理操作意圖。成功的成員選角／取消結果及加入離開事件都轉為完整快照後呼叫 `SetState()`，拒絕或逾時不能先改 UI 確認結果；收到選角結束事件後停止操作，由 Server 階段切換決定是否進遊戲。
+C Client 對應 Server 角色 ID 並處理操作意圖。成功的成員選角／取消結果及加入離開事件都轉為完整快照後呼叫 `SetState()`，拒絕或逾時不能先改 UI 確認結果；收到選角結束事件後停止操作，由 Server 階段切換決定是否進遊戲。
 
-已核對現有 `PROTOCOL.md`、`server/protocol.c` 和 `server/room.c`：`SELECT` 會立即鎖定，不接受已鎖定玩家再次選角，目前沒有取消指令。`PLAYER_SELECTED` 雖有 locked 欄位，但不代表 Client 已能提出取消請求。當前 Server 也會拒絕重複角色；GUI 的停用僅為操作提示，正式版仍須由 Server 原子地判定占用並回覆成功或拒絕，不能相信本地快照永遠最新。
 
-需與 Server 組員確認：取消請求如何表達、成功／拒絕如何回覆及廣播；取消是否釋放角色占用；全員鎖定／倒數結束與取消同時抵達時的處理順序；成員異動後的完整選角狀態及重新同步方式。取消操作尚未新增網路指令；Server 規則與 Protocol 線上格式保持不變。
 
 ## 離線 GUI 測試
 
@@ -147,16 +144,7 @@ cmake --build build --target gui_client gui_preview gui_game_test
 
 `main.c` 建立 socket 後呼叫 `run_client_gui()`，並在視窗結束後關閉 socket。`client_gui.c` 持有 `ClientState`，透過 `gui_run(const GuiHost *)` 提供快照和處理 GUI 操作。房間階段、地圖格子、方向和容量定義共用 `common.h`。
 
-連線版目前接上建房、加入、主選單與 Lobby 成員更新。GUI 的移動、選角和對戰顯示仍需接上 C 端相應的事件。
-
-目前應確認或補齊的資料／事件：
-
-- **出生點／完整玩家位置快照**：玩家 ID、角色、座標及是否有有效位置。`(0,0)` 可能是真正座標，不能用初始值判定是否收到出生點。可以先和 Server 組員確認是否在開局沿用既有 PLAYER MOVE_TO 廣播，不必急著新增 wire 指令。
-- **逐筆移動結果**：既有 MOVE_TO／HIT_AND_MOVE_TO 已足以供 GUI 插值；保留順序及拒絕結果即可，GUI 不自行改座標。
-- **階段與斷線／離房結果**：沿用既有狀態事件，供畫面切換與清理顯示狀態。
-- **Server 地圖與格子變更**：正式 GUI 從快照取得地圖，C 端需把木箱與炸彈的變更填進快照。
-- **選角時間**：剩餘時間或統一截止時間，以及對應階段的識別。180ms 只是 GUI 顯示動畫，不是 Server 移動頻率。
-- **取消選角**：現有 Protocol 尚未支援，離線按鈕只供預覽。是否新增由你和 Server 組員決定，GUI 不自行制定。
+GUI 快照和操作意圖的欄位見 [GUI 入口資料](client/ui/GUI_SNAPSHOT_DATA.md)。
 
 ## 連線版 Client 與 Server
 

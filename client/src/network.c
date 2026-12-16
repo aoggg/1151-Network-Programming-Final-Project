@@ -32,7 +32,7 @@ static int process_buffer_lines(NetworkReceiveBuffer *recv, ClientState *client)
         memmove(recv->buffer, recv->buffer + consumed, recv->used);
         processed = 1;
 
-        if (client->explosion_finished) break;
+        if (client->explosion_finished || client->teleport_finished) break;
     }
     
     return processed;
@@ -88,14 +88,20 @@ void action_fn(int sockfd, int action, int value) {
         sprintf(command, "ROOM_LEAVE\n");
     else if (action == GUI_INTENT_READY)
         sprintf(command, "READY\n");
+    else if (action == GUI_INTENT_UNREADY)
+        sprintf(command, "UNREADY\n");
     else if (action == GUI_INTENT_CONFIRM_CHARACTER)
         sprintf(command, "SELECT %d\n", value);
+    else if (action == GUI_INTENT_CANCEL_CHARACTER)
+        sprintf(command, "UNSELECT\n");
     else if (action == GUI_INTENT_MOVE_INPUT)
         sprintf(command, "MOVE %d\n", value);
     else if (action == GUI_INTENT_PUT_BOMB)
         sprintf(command, "PUT_BOMB\n");
     else if (action == GUI_INTENT_BACK_TO_ROOM)
         sprintf(command, "RETURN\n");
+    else if (action == GUI_INTENT_USE_SKILL)
+        sprintf(command, "SKILL\n");
     else return;
 
     network_sent(sockfd, command);

@@ -19,6 +19,10 @@ namespace UIColors {
     inline constexpr Color Honey = {221, 187, 112, 255};
     inline constexpr Color Sage = {144, 185, 141, 255};
     inline constexpr Color Mist = {120, 172, 188, 255};
+    inline constexpr Color CoralBackground = {250, 240, 237, 255}; // #FAF0ED
+    inline constexpr Color HoneyBackground = {250, 245, 231, 255}; // #FAF5E7
+    inline constexpr Color SageBackground = {240, 245, 235, 255};  // #F0F5EB
+    inline constexpr Color MistBackground = {237, 245, 247, 255};  // #EDF5F7
 
     // Minimap: character colors above; hidden remote players have no marker.
     inline constexpr Color MinimapGrass = {184, 195, 147, 255};

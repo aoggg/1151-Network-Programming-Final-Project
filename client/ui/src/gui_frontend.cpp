@@ -115,6 +115,7 @@ std::vector<GuiIntent> GuiFrontend::Update() {
         intent.released_directions = input.released;
         intents.push_back(intent);
         if (IsKeyPressed(KEY_SPACE)) emit(GUI_INTENT_PUT_BOMB);
+        if (IsKeyPressed(KEY_Q)) emit(GUI_INTENT_USE_SKILL);
     };
     if (IsErrorPopupVisible()) {
         const bool blocking = error_.blocking != 0;
@@ -154,7 +155,8 @@ std::vector<GuiIntent> GuiFrontend::Update() {
         case GUI_LOBBY: {
             const auto request = lobby_.Update();
             if (request == LobbyAction::LeaveRequested) emit(GUI_INTENT_LEAVE_ROOM);
-            if (request == LobbyAction::ToggleReadyRequested) emit(GUI_INTENT_READY);
+            if (request == LobbyAction::ReadyRequested) emit(GUI_INTENT_READY);
+            if (request == LobbyAction::UnreadyRequested) emit(GUI_INTENT_UNREADY);
             break;
         }
         case GUI_SELECTION: {
@@ -189,7 +191,7 @@ std::vector<GuiIntent> GuiFrontend::Update() {
     return intents;
 }
 void GuiFrontend::Draw() const {
-    ClearBackground(UIColors::Background);
+    ClearBackground(screen_==GUI_GAME?game_.GetBackgroundColor():UIColors::Background);
     switch (screen_) {
         case GUI_MENU: menu_.Draw(status_.c_str(), statusColor_); break;
         case GUI_LOBBY: lobby_.Draw(status_.c_str(), statusColor_); break;

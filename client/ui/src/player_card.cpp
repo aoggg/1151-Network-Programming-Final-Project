@@ -98,11 +98,9 @@ void PlayerCard::DrawRanking(Vector2 position, const RankingPlayer& player, cons
             {std::round(x+78+(48-frame.width*scale)/2),std::round(y+12+(48-frame.height*scale)/2),frame.width*scale,frame.height*scale},
             {0,0},0,WHITE);
     } else Center(font_,"?",{x+78,y+12,48,48},32,UIColors::WaitingText);
-    const bool known=player.characterId>=0 && player.characterId<ROOM_CHARACTER_COUNT;
-    DrawTextEx(font_,known?CharacterReveal::CharacterName(static_cast<CharacterId>(player.characterId)):"AWAITING DATA",
-        {x+144,y+20},known?32:16,2,UIColors::Text);
-    const std::string id="P"+std::to_string(player.playerId+1);
-    Center(font_,id.c_str(),{x+366,y+18,108,36},32,UIColors::Text);
+    // Match the Lobby's zero-based player identity; rank remains independent.
+    const std::string name="PLAYER "+std::to_string(player.playerId);
+    DrawTextEx(font_,name.c_str(),{x+144,y+20},32,letterSpacing,UIColors::Text);
     if(player.isLocal) {
         DrawRectangleRec({x+492,y+21,84,30},UIColors::LocalPlayer);
         Center(font_,"YOU",{x+492,y+21,84,30},16,UIColors::Text);

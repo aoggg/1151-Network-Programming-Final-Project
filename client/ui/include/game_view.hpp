@@ -14,12 +14,13 @@ struct GameViewPlayer {
     bool occupied = false;
     int characterId = -1;
     std::optional<XY> position; // Unknown until an authoritative position is received.
-    bool snapToPosition = false; // Future teleport/resync event, even for adjacent tiles.
+    bool snapToPosition = false; // Snap to the new tile without interpolation, even for adjacent tiles.
     bool dead = false;
     bool dizzy = false;
     bool canSpectate = true;
     bool isInvisible = false;
     GuiPlayerCombatSnapshot combat{}; // presentation data only, unknown until C supplies it
+    bool chaosAffected = false;
 };
 
 using GameMap = std::array<std::array<TileType, mapLength>, mapLength>;
@@ -31,6 +32,8 @@ struct GameViewState {
     std::optional<GameMap> map;
     std::vector<XY> bombs;
     std::vector<GuiEffectEvent> effectEvents; // Only this snapshot's one-shot events.
+    GuiPortalSnapshot portal{};
+    GuiLocalHudSnapshot localHud{};
 };
 
 struct MovementInput {
@@ -56,7 +59,10 @@ public:
     static constexpr double COLLISION_SPARK_DURATION = 0.30;
     static constexpr double BOMB_ANIMATION_DURATION = 5.0; // Local visual estimate only.
     static constexpr double DEATH_ANIMATION_DURATION = 0.45;
-    static constexpr Rectangle VIEWPORT = {16, 48, 760, 624};
+    static constexpr double PORTAL_FRAME_DURATION = 0.12;
+    static constexpr double TELEPORT_FRAME_DURATION = 0.10;
+    static constexpr double TELEPORT_DURATION = 0.30;
+    static constexpr Rectangle VIEWPORT = {16, 48, 696, 624};
     static Camera2D CalculateCamera(Vector2 focusWorld, Vector2 worldSize, Rectangle viewport);
     static Rectangle FitMinimap(Vector2 tileDimensions, Rectangle bounds);
     Camera2D GetCamera() const;
@@ -65,8 +71,10 @@ public:
     Rectangle GetMinimapViewportRect() const;
     std::optional<Vector2> GetMinimapPlayerPosition() const;
     std::optional<Vector2> GetMinimapPlayerPosition(int player) const;
+    std::optional<Vector2> GetMinimapPortalPosition() const;
     std::vector<Vector2> GetMinimapBombPositions() const;
     bool IsPlayerVisible(int player) const;
+    unsigned char GetPlayerOpacity(int player) const; // hidden remote: 0, visible while invisible: 128
     bool IsMinimapVisible() const;
     GameView(const Font& font, const std::array<CharacterSprite, ROOM_CHARACTER_COUNT>& standingSprites);
     bool Load();
@@ -74,6 +82,12 @@ public:
     void Reset();
     void SetState(const GameViewState& state);
     const GameViewState& GetState() const;
+    Color GetBackgroundColor() const;
+    std::optional<int> GetSkillCooldownSeconds() const;
+    bool IsSkillShaded() const;
+    std::optional<int> GetChaosFrame(int player) const;
+    std::optional<int> GetPortalFrame() const;
+    std::optional<int> GetTeleportFrame(int player, bool arriving) const;
     // Receipt inbox; draining does NOT stop the animations activated by SetState.
     // Replayed event IDs are ignored; Reset/new stage clears all effect state.
     std::vector<GuiEffectEvent> TakePendingEffects();
@@ -98,6 +112,7 @@ public:
     void Draw(const char* status = "OFFLINE PREVIEW - TWO FIXED POSITIONS", Color statusColor = UIColors::SecondaryText) const;
 
 private:
+    Vector2 ProjectMinimapTile(Vector2 tile) const;
     struct VisualStep {
         Vector2 from, to;
         direction facing;
@@ -119,6 +134,13 @@ private:
     // Verified sheets: up/down/side, each 96x24 = four 24x24 frames.
     std::array<std::array<Texture2D, 3>, ROOM_CHARACTER_COUNT> walking_{};
     GameViewState state_;
+    struct PortalVisual { bool active=false; XY position{}; double started=0; };
+    PortalVisual portalVisual_{};
+    struct TeleportVisual { int actor; bool arriving; XY position; double started; };
+    std::vector<TeleportVisual> teleportVisuals_;
+    std::unordered_map<std::uint64_t,double> skillStarts_;
+    std::optional<double> skillDeadline_;
+    void DrawSidebar() const;
     std::array<Motion, ROOM_MAX_PLAYERS> motions_{};
     double nextMoveTime_ = 0;
     bool minimapVisible_ = true;

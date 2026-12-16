@@ -326,13 +326,11 @@ std::vector<std::string> RevealLines(const Font& font, const char* text, float s
     result.push_back(line);
     return result;
 }
-// The current server skill.c is a placeholder and game_skill_use has no effects.
-// These are explicitly labelled design previews, not claims of working skills.
 constexpr std::array<const char*,ROOM_CHARACTER_COUNT> revealDescriptions={{
-    "規劃：按 Q 隱形，暫時讓其他玩家看不見你。",
-    "規劃：被動擁有額外生命。",
-    "規劃：按 Q 放置傳送門；再次按 Q，\n傳回先前放置的位置。",
-    "規劃：按 Q 暫時打亂其他玩家的移動方向。"
+    "按 Q 隱形，暫時讓其他玩家看不見你。",
+    "被動擁有額外生命。",
+    "按 Q 放置傳送門；再次按 Q，\n傳回先前放置的位置。",
+    "按 Q 暫時打亂其他玩家的移動方向。"
 }};
 }
 
@@ -368,11 +366,10 @@ void CharacterReveal::Draw() const {
     if (local) {
         const auto& info=characters[static_cast<int>(*local)];
         Center(bodyFont_,info.skill,{176,334,608,34},28,UIColors::Text);
-        Center(font_,info.passive ? "PASSIVE / PLANNED" : "ACTIVE / PLANNED",{176,374,608,20},16,UIColors::WaitingText);
+        Center(font_,info.passive ? "PASSIVE" : "ACTIVE",{176,374,608,20},16,UIColors::WaitingText);
         const auto lines=RevealLines(bodyFont_,revealDescriptions[static_cast<int>(*local)],28,600);
         for (std::size_t i=0;i<lines.size();++i)
             Center(bodyFont_,lines[i],{180,403+static_cast<float>(i)*34,600,32},28,UIColors::Text);
-        Center(titleFont_,"SKILL NOT YET AVAILABLE",{176,476,608,16},12,UIColors::WaitingText);
     } else Center(bodyFont_,"WAITING FOR SERVER DATA",{176,368,608,60},28,UIColors::WaitingText);
 
     Center(font_,"OTHER PLAYERS",{156,520,648,24},16,UIColors::WaitingText);
@@ -392,6 +389,6 @@ void CharacterReveal::Draw() const {
     }
     if (others.empty()) Center(font_,"WAITING FOR ROOM DATA",{156,568,648,40},16,UIColors::WaitingText);
     const bool passive=local && characters[static_cast<int>(*local)].passive;
-    Center(font_,passive ? "WASD / ARROWS - MOVE   SPACE - BOMB   PASSIVE - EXTRA LIFE / PLANNED" :
-        "WASD / ARROWS - MOVE   SPACE - BOMB   SKILLS NOT YET AVAILABLE",{16,688,928,24},16,UIColors::WaitingText);
+    Center(font_,passive ? "WASD / ARROWS - MOVE   SPACE - BOMB   PASSIVE - EXTRA LIFE" :
+        "WASD / ARROWS - MOVE   SPACE - BOMB   Q - SKILL",{16,688,928,24},16,UIColors::WaitingText);
 }

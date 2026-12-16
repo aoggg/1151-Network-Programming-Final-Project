@@ -158,7 +158,7 @@ int main() {
     GameViewState miniState;
     miniState.phase=Game_Start; miniState.localSlot=0;
     for (int p=0;p<ROOM_MAX_PLAYERS;++p) miniState.players[p]={true,p,XY{p==0?10:p,10}};
-    miniState.bombs={{10,10},{16,10},{17,10},{0,0},{-1,10}};
+    miniState.bombs={{10,10},{15,10},{16,10},{0,0},{-1,10}};
     minimapView.SetState(miniState);
     for (int p=0;p<ROOM_MAX_PLAYERS;++p) assert(minimapView.GetMinimapPlayerPosition(p));
     assert(minimapView.GetMinimapBombPositions().size()==2); // includes partially visible tile
@@ -166,6 +166,15 @@ int main() {
     minimapView.SetState(miniState);
     assert(!minimapView.GetMinimapPlayerPosition(1) && !minimapView.IsPlayerVisible(1));
     assert(minimapView.GetMinimapPlayerPosition(0) && minimapView.IsPlayerVisible(0));
+    assert(minimapView.GetPlayerOpacity(0)==128 && minimapView.GetPlayerOpacity(1)==0);
+    GameView invisibleObserver(font,sprites);
+    auto observedInvisible=miniState; observedInvisible.localSlot=1;
+    invisibleObserver.SetState(observedInvisible);
+    assert(invisibleObserver.GetPlayerOpacity(0)==0 && !invisibleObserver.GetMinimapPlayerPosition(0));
+    observedInvisible.players[0].isInvisible=false;
+    invisibleObserver.SetState(observedInvisible);
+    assert(invisibleObserver.GetPlayerOpacity(0)==255 && invisibleObserver.GetMinimapPlayerPosition(0));
+    assert(minimapView.GetPlayerOpacity(-1)==0 && minimapView.GetPlayerOpacity(ROOM_MAX_PLAYERS)==0);
     miniState.players[1].isInvisible=false; miniState.players[2].dead=true;
     miniState.players[3].position.reset();
     minimapView.SetState(miniState);
@@ -194,7 +203,7 @@ int main() {
     assert(std::abs(game.GetRenderedPosition(0)->x - 10.5f) < 0.001f);
     assert(game.GetCamera().target.x == 11 * 64); // follows fractional render center, not tile 11 center
     const auto midMarker = *game.GetMinimapPlayerPosition();
-    assert(std::abs(midMarker.x - firstMarker.x - 3) < 0.001f); // minimap six pixels per tile
+    assert(std::abs(midMarker.x - firstMarker.x - game.GetMinimapMapRect().width/mapLength/2) < 0.001f);
     assert(game.GetState().players[0].position->x == 11);
     const auto mini = game.GetMinimapMapRect();
     const auto box = game.GetMinimapViewportRect();
@@ -600,12 +609,31 @@ int main() {
     mouseReleased=false; testMouse={0,0};
     auto lobbySnapshot=menuSnapshot; lobbySnapshot.screen=GUI_LOBBY; lobbySnapshot.room_id=4321;
     lobbySnapshot.local_slot=0; lobbySnapshot.allowed.create_room=0;
+    lobbySnapshot.allowed.ready=1;
     std::strcpy(lobbySnapshot.players[0].name,"ALICE"); std::strcpy(lobbySnapshot.players[1].name,"BOB");
     const auto lobbyFrame=FrameFromSnapshot(lobbySnapshot);
     assert(lobbyFrame.lobby.roomId=="4321" && lobbyFrame.lobby.players[0].name=="ALICE" &&
            lobbyFrame.lobby.players[1].name=="BOB" && lobbyFrame.lobby.players[1].occupied);
     authoritative.ApplyFrame(lobbyFrame);
     assert(authoritative.GetScreen()==GUI_LOBBY);
+    const auto clickReadyButton = [&](int intentType) {
+        testMouse={350,606}; mouseDown=mousePressed=true;
+        (void)authoritative.Update();
+        mouseDown=mousePressed=false; mouseReleased=true;
+        const auto actions=authoritative.Update();
+        mouseReleased=false; testMouse={0,0};
+        assert(std::count_if(actions.begin(),actions.end(),[&](const GuiIntent& intent){
+            return intent.type==intentType;
+        })==1);
+    };
+    clickReadyButton(GUI_INTENT_READY);
+    lobbySnapshot.players[0].ready=1;
+    authoritative.ApplyFrame(FrameFromSnapshot(lobbySnapshot));
+    clickReadyButton(GUI_INTENT_UNREADY);
+    assert(authoritative.GetScreen()==GUI_LOBBY);
+    lobbySnapshot.players[0].ready=0;
+    authoritative.ApplyFrame(FrameFromSnapshot(lobbySnapshot));
+    clickReadyButton(GUI_INTENT_READY);
     GuiFrontend frontend(fakeAssets);
     pressedKeys.fill(false);heldKeys.fill(false);
     frontend.ApplyFrame(updated,true);
@@ -670,6 +698,19 @@ int main() {
     watched.players[0].occupied=false;watched.players[0].position.reset();watched.players[0].dead=true;
     observer.SetState(watched);
     assert(LocalPlayerDead(watched) && SpectatedSlot(&observer,watched)==-1);
+    GameView coralSpectator(font,sprites);
+    auto hiddenCoral = watched;
+    hiddenCoral.players[1].characterId = static_cast<int>(CharacterId::Coral);
+    hiddenCoral.players[1].isInvisible = true;
+    coralSpectator.SetState(hiddenCoral);
+    assert(coralSpectator.GetPlayerOpacity(1) == 0);
+    assert(SetGameViewSpectator(coralSpectator, 1) && coralSpectator.GetPlayerOpacity(1) == 128);
+    assert(!coralSpectator.GetMinimapPlayerPosition(1));
+    assert(SetGameViewSpectator(coralSpectator, 2) && coralSpectator.GetPlayerOpacity(1) == 0);
+    hiddenCoral.players[1].canSpectate = false;
+    coralSpectator.SetState(hiddenCoral);
+    assert(!SetGameViewSpectator(coralSpectator, 1));
+    coralSpectator.Reset();
     assert(observer.GetCamera().target.x==deathFocus.x);
     assert(!SetGameViewSpectator(observer,0) && !SetGameViewSpectator(observer,3));
     pressedKeys.fill(false);heldKeys.fill(false);pressedKeys[KEY_TWO]=pressedKeys[KEY_W]=true;
@@ -713,30 +754,27 @@ int main() {
     deathView.Reset(); assert(!deathView.GetDeathRender(0) && !deathView.GetDeathRender(1));
     assert(gui_run(nullptr)==GUI_RUN_SETUP_ERROR);
     auto badApi=api;badApi.abi_version=0;assert(gui_run(&badApi)==GUI_RUN_SETUP_ERROR);
-    // New ingress data: per-player authoritative resources, unknown by default.
+    // Local bomb quota and per-player skill both come from the host.
     auto combatSnapshot=Snapshot(900);
     assert(combatSnapshot.players[0].combat.skill_status==GUI_SKILL_UNKNOWN);
     auto& combat=combatSnapshot.players[0].combat;
-    combat.bomb_count_known=1; combat.bomb_available=7; combat.bomb_capacity=maxbomb4player;
+    combatSnapshot.local_hud = {1, 7, maxbomb4player};
     combat.skill_status=GUI_SKILL_PORTAL_SET; combat.skill_usable=1;
-    combat.cooldown_known=1; combat.cooldown_remaining_ms=4200; combat.cooldown_total_ms=10000;
-    combat.lives_known=1; combat.remaining_lives=2;
     assert(ValidSnapshot(combatSnapshot));
     const auto combatFrame=FrameFromSnapshot(combatSnapshot);
-    assert(combatFrame.game.players[0].combat.bomb_available==7);
-    assert(combatFrame.game.players[0].combat.skill_usable && combatFrame.game.players[0].combat.cooldown_remaining_ms==4200);
-    auto badCombat=combatSnapshot; badCombat.players[0].combat.bomb_available=maxbomb4player+1;
+    assert(combatFrame.game.localHud.bomb_available==7);
+    assert(combatFrame.game.players[0].combat.skill_usable);
+    auto badCombat=combatSnapshot; badCombat.local_hud.bomb_available=maxbomb4player+1;
     assert(!ValidSnapshot(badCombat));
     badCombat=combatSnapshot; badCombat.players[0].combat.skill_status=GUI_SKILL_PASSIVE;
     assert(!ValidSnapshot(badCombat));
     badCombat.players[0].combat.skill_usable=0; assert(ValidSnapshot(badCombat));
-    badCombat.players[0].combat.cooldown_remaining_ms=10001; assert(!ValidSnapshot(badCombat));
 
     // Adjacent arms remain straight; origin metadata always keeps a real center.
     auto sourceFire=Snapshot(901); sourceFire.effect_count=4;
     const unsigned horizontal=(1u<<left)|(1u<<right);
     sourceFire.effects[0]={1,GUI_EFFECT_EXPLOSION_TILE,8,8,-1,-1,GUI_NO_DIRECTION,{101,8,8,horizontal,1,1}};
-    sourceFire.effects[1]={2,GUI_EFFECT_EXPLOSION_TILE,9,8,-1,-1,GUI_NO_DIRECTION,{101,8,8,horizontal,0,1}};
+    sourceFire.effects[1]={2,GUI_EFFECT_EXPLOSION_TILE,9,8,-1,-1,GUI_NO_DIRECTION,{101,8,8,0,0,1}};
     sourceFire.effects[2]={3,GUI_EFFECT_EXPLOSION_TILE,8,9,-1,-1,GUI_NO_DIRECTION,{102,8,9,horizontal,1,1}};
     sourceFire.effects[3]={4,GUI_EFFECT_EXPLOSION_TILE,9,9,-1,-1,GUI_NO_DIRECTION,{102,8,9,horizontal,0,1}};
     assert(ValidSnapshot(sourceFire));
@@ -744,22 +782,59 @@ int main() {
     sourceView.SetState(FrameFromSnapshot(sourceFire).game);
     assert(sourceView.IsFlameCenter({8,8}) && sourceView.IsFlameCenter({8,9}));
     assert(!sourceView.IsFlameCenter({9,8}));
-    assert(GameView::SelectFlameShape(sourceView.GetFlameConnections({9,8}))==FlameShape::Horizontal);
+    assert(GameView::SelectFlameShape(sourceView.GetFlameConnections({9,8}))==FlameShape::RightEnd);
     assert(GameView::SelectFlameShape(sourceView.GetFlameConnections({9,9}))==FlameShape::Horizontal);
     auto badSource=sourceFire; badSource.effects[0].explosion.complete=0; assert(!ValidSnapshot(badSource));
     badSource=sourceFire; badSource.effects[1].explosion.is_center=1; assert(!ValidSnapshot(badSource));
-    badSource=sourceFire; badSource.effects[1].explosion.connections|=1u<<up; assert(!ValidSnapshot(badSource));
+    auto farArm=sourceFire; farArm.effect_count=1; farArm.sequence++;
+    farArm.effects[0]={5,GUI_EFFECT_EXPLOSION_TILE,10,8,-1,-1,GUI_NO_DIRECTION,{101,8,8,0,0,1}};
+    assert(ValidSnapshot(farArm));
+    sourceView.SetState(FrameFromSnapshot(farArm).game);
+    assert(sourceView.GetFlameConnections({9,8})==horizontal);
+    assert(GameView::SelectFlameShape(sourceView.GetFlameConnections({10,8}))==FlameShape::RightEnd);
     // A later crossing explosion must not extend the old horizontal arms' life.
     sourceFire.effect_count=1; sourceFire.sequence++;
-    sourceFire.effects[0]={5,GUI_EFFECT_EXPLOSION_TILE,9,8,-1,-1,GUI_NO_DIRECTION,{103,9,7,(1u<<up)|(1u<<down),0,1}};
+    sourceFire.effects[0]={6,GUI_EFFECT_EXPLOSION_TILE,9,8,-1,-1,GUI_NO_DIRECTION,{103,9,7,(1u<<up)|(1u<<down)|(1u<<right),0,1}};
     assert(ValidSnapshot(sourceFire)); testTime=1000.3;
     sourceView.SetState(FrameFromSnapshot(sourceFire).game);
+    assert(sourceView.IsFlameCenter({9,7})); // center can be deduplicated by the protocol
+    assert(!sourceView.GetFlameFrame({10,7})); // shape inference does not spread the blast
     assert(sourceView.GetFlameConnections({9,8})==15);
     testTime=1000.61;
     assert(!sourceView.GetFlameFrame({8,8}) && !sourceView.IsFlameCenter({8,8}));
     assert(sourceView.GetFlameConnections({9,8})==((1u<<up)|(1u<<down)));
     testTime=1000.91; assert(!sourceView.GetFlameFrame({9,8}));
     sourceView.Reset(); assert(!sourceView.GetFlameFrame({9,8}));
+    // Two crossing rows own the shared cells, so the vertical explosion only
+    // reports its origin and tips. Reconnect through the already reported cells.
+    auto chain = Snapshot(905);
+    const unsigned vertical = (1u<<up)|(1u<<down);
+    chain.effect_count = 4;
+    chain.effects[0]={1,GUI_EFFECT_EXPLOSION_TILE,8,7,-1,-1,GUI_NO_DIRECTION,{201,7,7,horizontal,0,1}};
+    chain.effects[1]={2,GUI_EFFECT_EXPLOSION_TILE,9,7,-1,-1,GUI_NO_DIRECTION,{201,7,7,0,0,1}};
+    chain.effects[2]={3,GUI_EFFECT_EXPLOSION_TILE,8,9,-1,-1,GUI_NO_DIRECTION,{202,7,9,horizontal,0,1}};
+    chain.effects[3]={4,GUI_EFFECT_EXPLOSION_TILE,9,9,-1,-1,GUI_NO_DIRECTION,{202,7,9,0,0,1}};
+    assert(ValidSnapshot(chain));
+    const auto firstChainFrame=FrameFromSnapshot(chain);
+    GameView chainView(font,sprites);
+    testTime=1050; chainView.SetState(firstChainFrame.game);
+    chain.sequence++;
+    chain.effect_count = 2;
+    chain.effects[0]={5,GUI_EFFECT_EXPLOSION_TILE,8,6,-1,-1,GUI_NO_DIRECTION,{203,8,8,0,0,1}};
+    chain.effects[1]={6,GUI_EFFECT_EXPLOSION_TILE,8,10,-1,-1,GUI_NO_DIRECTION,{203,8,8,0,0,1}};
+    assert(ValidSnapshot(chain));
+    const auto nextChainFrame=FrameFromSnapshot(chain);
+    testTime=1050.02; chainView.SetState(nextChainFrame.game);
+    assert(chainView.GetFlameConnections({8,7})==(horizontal|vertical));
+    assert(chainView.GetFlameConnections({8,9})==(horizontal|vertical));
+    assert(GameView::SelectFlameShape(chainView.GetFlameConnections({8,6}))==FlameShape::UpEnd);
+    assert(GameView::SelectFlameShape(chainView.GetFlameConnections({8,10}))==FlameShape::DownEnd);
+    assert(GameView::SelectFlameShape(chainView.GetFlameConnections({9,7}))==FlameShape::RightEnd);
+    assert(!chainView.GetFlameFrame({8,5}));
+    GameView separatedBlasts(font,sprites);
+    testTime=1051; separatedBlasts.SetState(firstChainFrame.game);
+    testTime=1051.3; separatedBlasts.SetState(nextChainFrame.game);
+    assert(separatedBlasts.GetFlameConnections({8,7})==horizontal);
     // Results countdown begins on entry, not each rank/permission/action response.
     GuiFrontend resultsClock(fakeAssets);
     auto clockFrame=resultsFrame; clockFrame.screen=GUI_RESULTS;
@@ -776,5 +851,124 @@ int main() {
     assert(resultsClock.GetResultsSecondsRemaining()==10);
     GameResults countdownControls(fakeAssets); countdownControls.SetState(clockFrame.results);
     testTime=1136; assert(countdownControls.GetSecondsRemaining()==0 && countdownControls.CanReturn());
-    std::cout << "PASS: snapshot ABI/combat/source-aware flames, results/ranks/ties/countdown/pending actions, reveal personalization/read-only/transitions, animation/FX, popups, input, clock and spectators\n";
+    // Q is a discrete intent, never a wire request or local skill-state change.
+    GuiFrontend skillInput(fakeAssets);
+    auto skillFrame=FrameFromSnapshot(Snapshot(950));
+    skillInput.ApplyFrame(skillFrame,true);
+    pressedKeys.fill(false); heldKeys.fill(false);
+    pressedKeys[KEY_Q]=heldKeys[KEY_Q]=true;
+    const auto countSkill=[](const std::vector<GuiIntent>& intents) {
+        return std::count_if(intents.begin(),intents.end(),[](const GuiIntent& i){return i.type==GUI_INTENT_USE_SKILL;});
+    };
+    assert(countSkill(skillInput.Update())==1);
+    pressedKeys.fill(false); assert(countSkill(skillInput.Update())==0); // held Q does not repeat
+    heldKeys.fill(false); pressedKeys[KEY_Q]=true;
+    assert(countSkill(skillInput.Update())==1);
+    skillFrame.screen=GUI_LOBBY; skillInput.ApplyFrame(skillFrame);
+    assert(countSkill(skillInput.Update())==0);
+    skillFrame.screen=GUI_GAME; skillFrame.error.active=1; skillFrame.error.error_id=500;
+    skillFrame.error.blocking=1; skillFrame.error.severity=GUI_ERROR_NOTICE;
+    skillInput.ApplyFrame(skillFrame); assert(countSkill(skillInput.Update())==0);
+    pressedKeys.fill(false); heldKeys.fill(false);
+    static_assert(GUI_INTENT_USE_SKILL==13 && GUI_INTENT_PUT_BOMB==8);
+    // Sidebar cosmetic cooldowns start on state transition, and never grant READY.
+    GameView skillSidebar(font,sprites);
+    auto sidebarState=FrameFromSnapshot(Snapshot(960)).game;
+    constexpr int durations[]={15,0,20,25};
+    for(int role:{0,2,3}) {
+        testTime=1400+role*100;
+        sidebarState.players[0].characterId=role;
+        sidebarState.players[0].combat={}; sidebarState.players[0].combat.skill_status=GUI_SKILL_ACTIVE;
+        skillSidebar.SetState(sidebarState);
+        assert(skillSidebar.IsSkillShaded() && !skillSidebar.GetSkillCooldownSeconds());
+        sidebarState.players[0].combat.skill_status=GUI_SKILL_COOLDOWN;
+        skillSidebar.SetState(sidebarState); assert(skillSidebar.GetSkillCooldownSeconds()==durations[role]);
+        testTime+=1.1; skillSidebar.SetState(sidebarState);
+        assert(skillSidebar.GetSkillCooldownSeconds()==durations[role]-1);
+        testTime+=durations[role]; assert(skillSidebar.GetSkillCooldownSeconds()==0 && skillSidebar.IsSkillShaded());
+        sidebarState.players[0].combat.skill_status=GUI_SKILL_READY;
+        skillSidebar.SetState(sidebarState); assert(!skillSidebar.IsSkillShaded() && !skillSidebar.GetSkillCooldownSeconds());
+    }
+    sidebarState.players[0].characterId=1; sidebarState.players[0].combat.skill_status=GUI_SKILL_PASSIVE;
+    skillSidebar.SetState(sidebarState); assert(!skillSidebar.IsSkillShaded());
+    sidebarState.players[0].combat.skill_status=GUI_SKILL_UNAVAILABLE;
+    skillSidebar.SetState(sidebarState); assert(skillSidebar.IsSkillShaded() && !skillSidebar.GetSkillCooldownSeconds());
+    sidebarState.players[0].characterId=0; sidebarState.players[0].combat.skill_status=GUI_SKILL_COOLDOWN;
+    testTime=1900; skillSidebar.SetState(sidebarState);
+    testTime=1901.3;
+    pressedKeys[KEY_M]=true; skillSidebar.UpdatePresentation(); pressedKeys.fill(false);
+    assert(!skillSidebar.IsMinimapVisible() && skillSidebar.GetSkillCooldownSeconds()==14);
+    auto sageSnapshot=Snapshot(1000,8,8);
+    sageSnapshot.players[0].character_id=2;
+    sageSnapshot.players[0].chaos_affected=1;
+    sageSnapshot.players[0].combat.skill_status=GUI_SKILL_PORTAL_SET;
+    sageSnapshot.portal={1,0,8,8};
+    assert(ValidSnapshot(sageSnapshot));
+    auto sageFrame=FrameFromSnapshot(sageSnapshot);
+    assert(sageFrame.game.portal.active && sageFrame.game.players[0].chaosAffected);
+    GameView sageView(font,sprites); testTime=2000; sageView.SetState(sageFrame.game);
+    assert(sageView.GetPortalFrame()==0 && sageView.GetSkillCooldownSeconds()==20);
+    const auto portalMarker = sageView.GetMinimapPortalPosition();
+    const auto playerMarker = sageView.GetMinimapPlayerPosition();
+    assert(portalMarker && playerMarker && portalMarker->x==playerMarker->x && portalMarker->y==playerMarker->y);
+    auto otherViewer = sageFrame.game;
+    otherViewer.localSlot = 1; // An accidentally forwarded portal stays off other players' maps.
+    GameView remotePortalView(font,sprites);
+    remotePortalView.SetState(otherViewer);
+    assert(!remotePortalView.GetMinimapPortalPosition());
+    testTime=2000.13; assert(sageView.GetPortalFrame()==1);
+    testTime=2000.25; assert(sageView.GetPortalFrame()==2);
+    testTime=2000.37; assert(sageView.GetPortalFrame()==0);
+    sageSnapshot.sequence++;
+    sageView.SetState(FrameFromSnapshot(sageSnapshot).game); assert(sageView.GetPortalFrame()==0); // no restart
+    sageSnapshot.portal.active=0;
+    sageSnapshot.players[0].combat.skill_status=GUI_SKILL_COOLDOWN;
+    sageSnapshot.players[0].x=9; sageSnapshot.players[0].snap_position=1; // even an adjacent teleport snaps
+    sageSnapshot.effect_count=2;
+    sageSnapshot.effects[0]={1,GUI_EFFECT_TELEPORT_DEPART,8,8,0,-1,GUI_NO_DIRECTION};
+    sageSnapshot.effects[1]={2,GUI_EFFECT_TELEPORT_ARRIVE,9,8,0,-1,GUI_NO_DIRECTION};
+    sageSnapshot.effects[0].skill_action_id=sageSnapshot.effects[1].skill_action_id=100;
+    assert(ValidSnapshot(sageSnapshot));
+    testTime=2001; sageView.SetState(FrameFromSnapshot(sageSnapshot).game);
+    assert(sageView.GetSkillCooldownSeconds()==19); // transfer retains the placement deadline
+    assert(!sageView.GetPortalFrame() && sageView.GetRenderedPosition(0)->x==9);
+    assert(!sageView.GetMinimapPortalPosition());
+    assert(sageView.GetState().players[0].position->x==9);
+    assert(sageView.GetTeleportFrame(0,false)==0 && sageView.GetTeleportFrame(0,true)==2);
+    testTime=2001.11; sageView.SetState(FrameFromSnapshot(sageSnapshot).game); // replay IDs do not restart FX
+    assert(sageView.GetTeleportFrame(0,false)==1 && sageView.GetTeleportFrame(0,true)==1);
+    testTime=2001.25; assert(sageView.GetTeleportFrame(0,false)==2 && sageView.GetTeleportFrame(0,true)==0);
+    testTime=2001.31; assert(!sageView.GetTeleportFrame(0,false) && !sageView.GetTeleportFrame(0,true));
+    sageView.SetState(FrameFromSnapshot(sageSnapshot).game); assert(!sageView.GetTeleportFrame(0,true));
+    auto badSage=sageSnapshot; badSage.effects[0].skill_action_id=0; assert(!ValidSnapshot(badSage));
+    badSage=sageSnapshot; badSage.effects[1].source_slot=-1; assert(!ValidSnapshot(badSage));
+    badSage=sageSnapshot; badSage.portal={1,ROOM_MAX_PLAYERS,8,8}; assert(!ValidSnapshot(badSage));
+    badSage=sageSnapshot; badSage.portal={1,0,mapLength,8}; assert(!ValidSnapshot(badSage));
+    sageSnapshot.effect_count=0; sageSnapshot.players[0].x=10;
+    sageView.SetState(FrameFromSnapshot(sageSnapshot).game); assert(!sageView.GetTeleportFrame(0,true)); // no inference from MOVE
+    testTime=2020.1;
+    sageView.SetState(FrameFromSnapshot(sageSnapshot).game);
+    assert(sageView.GetSkillCooldownSeconds()==0 && sageView.IsSkillShaded());
+    sageSnapshot.stage_id++; sageSnapshot.effect_count=2;
+    sageView.SetState(FrameFromSnapshot(sageSnapshot).game); assert(sageView.GetTeleportFrame(0,true));
+    sageView.Reset(); assert(!sageView.GetTeleportFrame(0,true) && !sageView.GetPortalFrame());
+    auto chaosSnapshot=Snapshot(1100);
+    chaosSnapshot.players[0].chaos_affected=1;
+    auto chaosState=FrameFromSnapshot(chaosSnapshot).game;
+    GameView chaosView(font,sprites); testTime=2100; chaosView.SetState(chaosState);
+    const auto firstChaos=chaosView.GetChaosFrame(0);
+    assert(firstChaos && *firstChaos>=0 && *firstChaos<3);
+    testTime+=0.13; assert(chaosView.GetChaosFrame(0)!=firstChaos);
+    const auto runningChaos=chaosView.GetChaosFrame(0);
+    chaosState.players[0].dizzy=true; chaosView.SetState(chaosState);
+    assert(chaosView.GetChaosFrame(0)==runningChaos); // repeat snapshots / dizzy do not reset or suppress chaos
+    chaosState.localSlot=1; chaosState.players[0].isInvisible=true;
+    chaosView.SetState(chaosState); assert(!chaosView.GetChaosFrame(0));
+    chaosState.localSlot=0; chaosView.SetState(chaosState);
+    assert(chaosView.GetChaosFrame(0) && chaosView.GetPlayerOpacity(0)==128);
+    chaosState.players[0].dead=true; chaosView.SetState(chaosState); assert(!chaosView.GetChaosFrame(0));
+    chaosState.players[0].dead=false; chaosState.players[0].chaosAffected=false;
+    chaosView.SetState(chaosState); assert(!chaosView.GetChaosFrame(0));
+    assert(!chaosView.GetChaosFrame(-1) && !chaosView.GetChaosFrame(ROOM_MAX_PLAYERS));
+    std::cout << "PASS: snapshot ABI/combat/source-aware flames, results/ranks/ties/countdown/pending actions, reveal personalization/read-only/transitions, animation/FX/portal/teleport/chaos, popups, skill input/sidebar cooldown, clock and spectators\n";
 }

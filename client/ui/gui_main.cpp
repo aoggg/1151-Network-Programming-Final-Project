@@ -2,6 +2,8 @@
 
 #include <cstring>
 #include <functional>
+#include <algorithm>
+#include <iterator>
 
 namespace {
 bool ValidSnapshot(const GuiSnapshot& s) {
@@ -36,26 +38,33 @@ bool ValidSnapshot(const GuiSnapshot& s) {
         if (p.position_known && (p.x < 0 || p.y < 0 || p.x >= mapLength || p.y >= mapLength)) return false;
         const auto& c=p.combat;
         if (c.skill_status<GUI_SKILL_UNKNOWN || c.skill_status>GUI_SKILL_UNAVAILABLE ||
-            (c.bomb_count_known && (c.bomb_capacity<0 || c.bomb_available<0 || c.bomb_available>c.bomb_capacity)) ||
-            (c.cooldown_known && (c.cooldown_remaining_ms<0 || c.cooldown_total_ms<0 ||
-                                 c.cooldown_remaining_ms>c.cooldown_total_ms)) ||
-            (c.lives_known && c.remaining_lives<0) ||
             (c.skill_usable && (c.skill_status==GUI_SKILL_UNKNOWN || c.skill_status==GUI_SKILL_COOLDOWN ||
                                c.skill_status==GUI_SKILL_PASSIVE || c.skill_status==GUI_SKILL_UNAVAILABLE))) return false;
     }
+    const auto& hud = s.local_hud;
+    if (hud.bomb_count_known &&
+        (hud.bomb_capacity < 0 || hud.bomb_available < 0 || hud.bomb_available > hud.bomb_capacity))
+        return false;
     if (s.map_valid)
         for (const auto& column : s.map) for (const auto cell : column)
             if (cell < road || cell > bomb) return false;
     for (const auto& b : s.bombs)
         if (b.active && (b.x < 0 || b.y < 0 || b.x >= mapLength || b.y >= mapLength)) return false;
+    if(const auto& p=s.portal; p.active) {
+        if(p.owner_slot<0 || p.owner_slot>=ROOM_MAX_PLAYERS || p.x<0 || p.y<0 || p.x>=mapLength || p.y>=mapLength) return false;
+    }
     for (int i = 0; i < s.effect_count; ++i) {
         const auto& e = s.effects[i];
-        if (!e.event_id || e.type < GUI_EFFECT_CRATE_BREAK || e.type > GUI_EFFECT_COLLISION_SPARK ||
+        if (!e.event_id || e.type < GUI_EFFECT_CRATE_BREAK || e.type > GUI_EFFECT_PASSIVE_TRIGGER ||
             e.x < 0 || e.y < 0 || e.x >= mapLength || e.y >= mapLength ||
             e.source_slot < -1 || e.source_slot >= ROOM_MAX_PLAYERS ||
             e.target_slot < -1 || e.target_slot >= ROOM_MAX_PLAYERS ||
             e.direction < GUI_NO_DIRECTION || e.direction > right ||
             (i && e.event_id < s.effects[i-1].event_id)) return false;
+        if(e.type==GUI_EFFECT_TELEPORT_DEPART || e.type==GUI_EFFECT_TELEPORT_ARRIVE) {
+            if(!e.skill_action_id || e.source_slot<0) return false;
+        }
+        if(e.type==GUI_EFFECT_PASSIVE_TRIGGER && e.source_slot<0) return false;
         const auto& g=e.explosion;
         if(g.explosion_id) {
             constexpr unsigned all=(1u<<up)|(1u<<down)|(1u<<left)|(1u<<right);
@@ -63,10 +72,8 @@ bool ValidSnapshot(const GuiSnapshot& s) {
                g.origin_x<0 || g.origin_y<0 || g.origin_x>=mapLength || g.origin_y>=mapLength ||
                (g.connections&~all) || (g.is_center!=0 && g.is_center!=1) ||
                bool(g.is_center)!=(e.x==g.origin_x && e.y==g.origin_y)) return false;
-            // Non-center tiles belong to exactly one straight arm, never corners/Ts.
-            if(!g.is_center && ((e.x!=g.origin_x && e.y!=g.origin_y) ||
-               (e.x==g.origin_x && (g.connections&((1u<<left)|(1u<<right)))) ||
-               (e.y==g.origin_y && (g.connections&((1u<<up)|(1u<<down)))) || !g.connections)) return false;
+            // A deduplicated blast can leave an arm tile with no reported neighbours.
+            if(e.x!=g.origin_x && e.y!=g.origin_y) return false;
             if((e.x==0 && (g.connections&(1u<<left))) || (e.x==mapLength-1 && (g.connections&(1u<<right))) ||
                (e.y==0 && (g.connections&(1u<<up))) || (e.y==mapLength-1 && (g.connections&(1u<<down)))) return false;
         }
@@ -106,6 +113,7 @@ GuiFrame FrameFromSnapshot(const GuiSnapshot& s) {
     frame.game.phase = s.phase;
     frame.game.stageId = s.stage_id;
     frame.game.localSlot = s.local_slot;
+    frame.game.localHud = s.local_hud;
     for (int p = 0; p < ROOM_MAX_PLAYERS; ++p) {
         const auto& source = s.players[p];
         frame.lobby.players[p] = {source.name, source.present != 0, p == s.local_slot, source.ready != 0};
@@ -119,6 +127,7 @@ GuiFrame FrameFromSnapshot(const GuiSnapshot& s) {
         player.dizzy = source.present && source.dizzy;
         player.isInvisible = source.present && source.is_invisible;
         player.combat = source.combat;
+        player.chaosAffected = source.chaos_affected != 0;
         player.canSpectate = source.can_spectate != 0;
         player.snapToPosition = source.snap_position != 0;
         if (source.present && source.position_known && !source.dead) player.position = XY{source.x, source.y};
@@ -130,6 +139,7 @@ GuiFrame FrameFromSnapshot(const GuiSnapshot& s) {
     }
     for (const auto& b : s.bombs) if (b.active) frame.game.bombs.push_back({b.x, b.y});
     frame.game.effectEvents.assign(s.effects, s.effects + s.effect_count);
+    frame.game.portal=s.portal;
     return frame;
 }
 

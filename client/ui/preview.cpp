@@ -16,6 +16,11 @@ int main(int argc, char* argv[]) {
     bool collisionDemo = false;
     bool deathAnimationDemo = false;
     bool minimapDemo = false, invisibleDemo = false;
+    bool hudDemo=false;
+    bool portalDemo=false;
+    bool chaosDemo=false;
+    int hudCharacter=2, hudBombs=12;
+    int hudStatus=GUI_SKILL_READY;
     double screenshotAfter = -1;
     int spectatorDemo = -1;
     int localPlayer = 0;
@@ -27,6 +32,26 @@ int main(int argc, char* argv[]) {
         else if (std::string_view(argv[i]) == "--bomb-demo") bombDemo = true;
         else if (std::string_view(argv[i]) == "--minimap-demo") minimapDemo = true;
         else if (std::string_view(argv[i]) == "--invisible-demo") invisibleDemo = minimapDemo = true;
+        else if (std::string_view(argv[i]) == "--hud-demo") hudDemo=minimapDemo=true;
+        else if (std::string_view(argv[i]) == "--portal-demo") portalDemo=true;
+        else if (std::string_view(argv[i]) == "--chaos-demo") chaosDemo=true;
+        else if (std::string_view(argv[i]) == "--hud-character" && i+1<argc) {
+            const std::string_view value=argv[++i]; hudCharacter=-1;
+            constexpr const char* names[]={"coral","honey","sage","mist"};
+            for(int c=0;c<ROOM_CHARACTER_COUNT;++c) if(value==names[c]) hudCharacter=c;
+            if(hudCharacter<0) return 1;
+        }
+        else if (std::string_view(argv[i]) == "--hud-state" && i+1<argc) {
+            const std::string_view value=argv[++i];
+            if(value=="ready") hudStatus=GUI_SKILL_READY;
+            else if(value=="active") hudStatus=GUI_SKILL_ACTIVE;
+            else if(value=="cooldown") hudStatus=GUI_SKILL_COOLDOWN;
+            else if(value=="used") hudStatus=GUI_SKILL_UNAVAILABLE;
+            else if(value=="passive") hudStatus=GUI_SKILL_PASSIVE;
+            else if(value=="portal") hudStatus=GUI_SKILL_PORTAL_SET;
+            else if(value=="unknown") hudStatus=GUI_SKILL_UNKNOWN;
+            else return 1;
+        }
         else if (std::string_view(argv[i]) == "--dead-demo") deadDemo = true;
         else if (std::string_view(argv[i]) == "--effects-demo") effectsDemo = true;
         else if (std::string_view(argv[i]) == "--collision-demo") collisionDemo = true;
@@ -79,6 +104,7 @@ int main(int argc, char* argv[]) {
     }
     if (edgeDemo) mock.players[localPlayer].position = XY{0, 0};
     mock.players[localPlayer].dizzy = dizzyDemo;
+    mock.players[localPlayer].chaosAffected = chaosDemo;
     std::vector<XY> mockBombs;
     if (bombDemo) {
         const XY p = *mock.players[localPlayer].position;
@@ -101,6 +127,22 @@ int main(int argc, char* argv[]) {
         mock.players[localPlayer].position.reset();
         mock.players[localPlayer].dead = true;
     }
+    const auto hudFixture=[&]() {
+        auto& p=mock.players[localPlayer]; p.characterId=hudCharacter;
+        p.combat={}; p.combat.skill_status=hudCharacter==1 && hudStatus==GUI_SKILL_READY?GUI_SKILL_PASSIVE:hudStatus;
+        p.combat.skill_usable=p.combat.skill_status==GUI_SKILL_READY || p.combat.skill_status==GUI_SKILL_PORTAL_SET;
+        mock.localHud = {1, hudBombs, maxbomb4player};
+        p.isInvisible=hudCharacter==0 && hudStatus==GUI_SKILL_ACTIVE;
+    };
+    if(hudDemo) hudFixture();
+    if(portalDemo) {
+        mock.players[localPlayer].characterId=static_cast<int>(CharacterId::Sage);
+        mock.players[localPlayer].position=XY{8,8};
+        mock.players[localPlayer].combat.skill_status=GUI_SKILL_READY;
+        mock.players[localPlayer].combat.skill_usable=1;
+        mock.localHud = {1, maxbomb4player, maxbomb4player};
+        for(int x=6;x<=11;++x) for(int y=7;y<=9;++y) (*mock.map)[x][y]=road;
+    }
     mock.bombs = mockBombs; game.SetState(mock);
     if (spectatorDemo >= 0) SetGameViewSpectator(game, spectatorDemo);
     const double demoStart = GetTime();
@@ -111,7 +153,57 @@ int main(int argc, char* argv[]) {
     int deathCycle = -1;
     bool mockDeathSent = false;
     std::uint64_t nextEffectId = 1;
+    std::uint64_t nextSkillAction=1;
+    double portalCooldownEnd=0;
+    bool autoPortal=false, autoTeleport=false;
     while (!WindowShouldClose()) {
+        if(hudDemo && !deadDemo && !portalDemo) {
+            bool changed=false;
+            for(int c=0;c<ROOM_CHARACTER_COUNT;++c) if(IsKeyPressed(KEY_ONE+c)) {
+                hudCharacter=c;hudStatus=GUI_SKILL_READY;changed=true;
+            }
+            if(IsKeyPressed(KEY_H) || IsKeyPressed(KEY_Q)) {
+                if(hudCharacter==1) hudStatus=hudStatus==GUI_SKILL_UNAVAILABLE?GUI_SKILL_PASSIVE:GUI_SKILL_UNAVAILABLE;
+                else hudStatus=hudStatus==GUI_SKILL_READY?GUI_SKILL_ACTIVE:
+                    hudStatus==GUI_SKILL_ACTIVE?GUI_SKILL_COOLDOWN:GUI_SKILL_READY;
+                changed=true;
+            }
+            if(IsKeyPressed(KEY_B)) {hudBombs=hudBombs==12?7:hudBombs==7?0:hudBombs==0?maxbomb4player:12;changed=true;}
+            if(changed) hudFixture();
+        }
+        if(portalDemo) {
+            mock.effectEvents.clear(); mock.players[localPlayer].snapToPosition=false;
+            const double elapsed=GetTime()-demoStart;
+            // Screenshot-only scripted host: place at 0.2s, walk away at 0.5s,
+            // confirm teleport at 1.0s. Interactive mode uses Q without auto actions.
+            const bool placeAuto=screenshotPath && !autoPortal && elapsed>=0.2;
+            const bool transferAuto=screenshotPath && autoPortal && !autoTeleport && elapsed>=1.0;
+            if(screenshotPath && autoPortal && !autoTeleport && elapsed>=0.5)
+                mock.players[localPlayer].position=XY{10,8};
+            if(IsKeyPressed(KEY_Q) || placeAuto || transferAuto) {
+                auto& portal=mock.portal;
+                if(!portal.active && (placeAuto || GetTime()>=portalCooldownEnd)) {
+                    const XY p=*mock.players[localPlayer].position;
+                    portal={1,localPlayer,p.x,p.y}; portalCooldownEnd=GetTime()+20;
+                    autoPortal=true;
+                } else if(portal.active) {
+                    const XY from=*mock.players[localPlayer].position;
+                    const auto action=nextSkillAction++;
+                    GuiEffectEvent depart{nextEffectId++,GUI_EFFECT_TELEPORT_DEPART,from.x,from.y,localPlayer,-1,GUI_NO_DIRECTION};
+                    depart.skill_action_id=action;
+                    GuiEffectEvent arrive{nextEffectId++,GUI_EFFECT_TELEPORT_ARRIVE,portal.x,portal.y,localPlayer,-1,GUI_NO_DIRECTION};
+                    arrive.skill_action_id=action;
+                    mock.effectEvents={depart,arrive};
+                    mock.players[localPlayer].position=XY{portal.x,portal.y};
+                    mock.players[localPlayer].snapToPosition=true;portal.active=0;autoTeleport=true;
+                }
+            }
+            auto& c=mock.players[localPlayer].combat;
+            const bool coolingDown = GetTime() < portalCooldownEnd;
+            c.skill_status=mock.portal.active?GUI_SKILL_PORTAL_SET:coolingDown?GUI_SKILL_COOLDOWN:GUI_SKILL_READY;
+            c.skill_usable=mock.portal.active || !coolingDown;
+            game.SetState(mock);
+        }
         if(deathAnimationDemo) {
             const double elapsed=GetTime()-demoStart;
             const int cycle=static_cast<int>(elapsed/2.0);
@@ -165,7 +257,7 @@ int main(int argc, char* argv[]) {
             }
         }
         const auto move = game.Update();
-        if (move && !walkDemo && !dizzyDemo) {
+        if (move && !walkDemo && !dizzyDemo && !(portalDemo && screenshotPath)) {
             XY next = *mock.players[localPlayer].position;
             switch (*move) {
                 case up: --next.y; break; case down: ++next.y; break;
@@ -186,8 +278,11 @@ int main(int argc, char* argv[]) {
             if (!exists) mockBombs.push_back(position);
         }
         mock.bombs = mockBombs; game.SetState(mock);
-        BeginDrawing(); ClearBackground(UIColors::Background);
+        BeginDrawing(); ClearBackground(game.GetBackgroundColor());
         game.Draw(deathAnimationDemo ? "MOCK DEATH ANIMATION - REPEATS EVERY 2S" :
+                  chaosDemo ? "MOCK CHAOS STARS - WASD / ARROWS: MOVE - M: MAP" :
+                  portalDemo ? "MOCK SAGE - Q: PLACE / TELEPORT - WASD: MOVE - M: MAP" :
+                  hudDemo ? "MOCK HUD - 1-4: ROLE / H: SKILL / B: BOMBS / M: MAP" :
                   invisibleDemo ? "MOCK - CORAL INVISIBLE (SELF VISIBLE) - M: MAP" :
                   minimapDemo ? "MOCK - GLOBAL PLAYERS / BOMBS IN CAMERA VIEW - M: MAP" :
                   collisionDemo ? "MOCK CONTACT SPARK - REPEATS EVERY 2S" :

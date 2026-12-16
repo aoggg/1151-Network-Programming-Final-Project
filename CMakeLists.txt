@@ -37,13 +37,17 @@ add_executable(connected_client EXCLUDE_FROM_ALL
     client/src/client_gui.c
     client/src/client_state.c
     client/src/game_protocol.c
+    client/src/skill_protocol.c
     client/src/network.c
     client/src/output.c
     client/src/protocol.c
 )
 target_include_directories(connected_client PRIVATE client/include unpv13e/lib)
+file(GLOB GAME_MAP_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/maps/map*.txt")
+list(LENGTH GAME_MAP_FILES GAME_MAP_COUNT)
 target_compile_definitions(connected_client PRIVATE
-    MAP_PATH="${CMAKE_CURRENT_SOURCE_DIR}/maps/arena.txt"
+    MAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/maps"
+    MAP_COUNT=${GAME_MAP_COUNT}
 )
 target_compile_options(connected_client PRIVATE
     "$<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wall;-Wextra>"
